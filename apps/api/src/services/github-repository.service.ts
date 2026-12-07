@@ -2,6 +2,7 @@ import { z } from "zod";
 import { env } from "../config/env.js";
 import { AppError } from "../utils/app-error.js";
 import {
+  decodeRepositoryFileContent,
   isIndexableRepositoryPath,
   normalizeRepositoryPath,
   type RepositoryFileInput
@@ -285,21 +286,16 @@ const downloadFile = async (
   commitSha: string,
   filePath: string,
   signal?: AbortSignal
-): Promise<RepositoryFileInput> => {
+): Promise<RepositoryFileInput | null> => {
   const url = new URL(
     `/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/${commitSha}/${encodedPath(filePath)}`,
     "https://raw.githubusercontent.com"
   );
   const response = await githubGet(url, `downloading ${filePath}`, signal);
   const bytes = await readBoundedBytes(response, maximumFileBytes, `Source file ${filePath}`);
-  let content: string;
-  try {
-    content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    throw new AppError(422, `The source file is not valid UTF-8 text: ${filePath}`, "UNSUPPORTED_REPOSITORY_FILE");
-  }
-  if (content.includes("\0")) {
-    throw new AppError(422, `The source file is binary and cannot be indexed: ${filePath}`, "UNSUPPORTED_REPOSITORY_FILE");
+  const content = decodeRepositoryFileContent(bytes);
+  if (content === null) {
+    return null;
   }
   return { path: filePath, content };
 };
@@ -432,9 +428,15 @@ export const fetchGitHubRepositoryFilesViaApi = async (
       throw new AppError(409, "Repository import was cancelled", "IMPORT_CANCELLED");
     }
     const batch = sizedSourceFiles.slice(offset, offset + downloadConcurrency);
-    files.push(...await Promise.all(batch.map((file) =>
+    const downloaded = await Promise.all(batch.map((file) =>
       downloadFile(owner, repository, branchDetails.commit.sha, file.path, signal)
-    )));
+    ));
+    for (const file of downloaded) {
+      if (file !== null) files.push(file);
+    }
+  }
+  if (files.length === 0) {
+    throw new AppError(400, "No supported source or documentation files were found in this repository", "NO_INDEXABLE_FILES");
   }
   return files;
 };
@@ -460,7 +462,15 @@ export const fetchPublicGitHubRepositoryFiles = async (
       });
     } catch (error) {
       if (strategy === "git" ||
-        (error instanceof AppError && ["IMPORT_CANCELLED", "GITHUB_BRANCH_NOT_FOUND"].includes(error.code))) {
+        (error instanceof AppError && [
+          "IMPORT_CANCELLED",
+          "GITHUB_BRANCH_NOT_FOUND",
+          "NO_INDEXABLE_FILES",
+          "GITHUB_IMPORT_FILE_TOO_LARGE",
+          "GITHUB_IMPORT_SIZE_LIMIT",
+          "GITHUB_IMPORT_FILE_LIMIT",
+          "GITHUB_SUBDIRECTORY_NOT_FOUND"
+        ].includes(error.code))) {
         throw error;
       }
     }

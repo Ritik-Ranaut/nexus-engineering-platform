@@ -85,8 +85,18 @@ export const embedChunks = async (chunks: ChunkInput[]): Promise<number[][]> => 
       batchVectors = [];
       for (const chunk of batch) {
         const boundedContent = chunk.content.length > 2_000 ? chunk.content.slice(0, 2_000) : chunk.content;
-        const single = await retryEmbeddingOperation(() => embeddings.embedDocuments([boundedContent]));
-        if (single[0]) batchVectors.push(single[0]);
+        try {
+          const single = await retryEmbeddingOperation(() => embeddings.embedDocuments([boundedContent]));
+          if (single[0]) batchVectors.push(single[0]);
+        } catch (singleError) {
+          const singleOverflow =
+            (singleError instanceof AppError && singleError.code === "EMBEDDING_CONTEXT_OVERFLOW") ||
+            (singleError instanceof Error && /context (?:length|window)|too many tokens|maximum context/i.test(singleError.message));
+          if (!singleOverflow) throw singleError;
+          const compactContent = chunk.content.slice(0, 1_000);
+          const single = await retryEmbeddingOperation(() => embeddings.embedDocuments([compactContent]));
+          if (single[0]) batchVectors.push(single[0]);
+        }
       }
     }
     if (batchVectors.length !== batch.length) {

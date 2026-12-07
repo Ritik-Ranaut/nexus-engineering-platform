@@ -226,12 +226,18 @@ describe("cloned repository file discovery", () => {
       await writeFile(path.join(root, "node_modules", "pkg", "index.ts"), "export const ignored = true;\n");
       await writeFile(path.join(root, ".next", "cache", "build.js"), "export const cached = true;\n");
       await writeFile(path.join(root, "__pycache__", "module.pyc"), "ignored\n");
+      await writeFile(path.join(root, "LEGACY.md"), Buffer.from("# Plan \x97 Phase 1\n", "latin1"));
+      await writeFile(path.join(root, "UTF16.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Hello UTF16\n", "utf16le")]));
+      await writeFile(path.join(root, "corrupt.txt"), Buffer.from([0x00, 0x01, 0x02]));
       const files = await readIndexableFilesFromDirectory(root);
-      expect(files).toEqual([
+      expect(files).toHaveLength(5);
+      expect(files).toEqual(expect.arrayContaining([
+        { path: "LEGACY.md", content: "# Plan — Phase 1\n" },
         { path: "LICENSE", content: "MIT License\n" },
         { path: "README", content: "# Title\nDocumentation\n" },
+        { path: "UTF16.txt", content: "Hello UTF16\n" },
         { path: "src/index.ts", content: "export const ready = true;\n" }
-      ]);
+      ]));
     } finally {
       await rm(root, { recursive: true, force: true });
     }

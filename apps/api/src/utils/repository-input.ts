@@ -66,6 +66,35 @@ const shouldIndex = (filePath: string): boolean => {
 export const isIndexableRepositoryPath = (filePath: string) =>
   shouldIndex(normalizeRepositoryPath(filePath));
 
+export const decodeRepositoryFileContent = (bytes: Uint8Array): string | null => {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    try {
+      const decoded = new TextDecoder("utf-16le", { fatal: true }).decode(bytes.subarray(2));
+      return decoded.includes("\0") ? null : decoded.replace(/^\uFEFF/, "");
+    } catch {
+      return null;
+    }
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    try {
+      const decoded = new TextDecoder("utf-16be", { fatal: true }).decode(bytes.subarray(2));
+      return decoded.includes("\0") ? null : decoded.replace(/^\uFEFF/, "");
+    } catch {
+      return null;
+    }
+  }
+  if (bytes.includes(0)) {
+    return null;
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    text = new TextDecoder("windows-1252").decode(bytes);
+  }
+  return text.includes("\0") ? null : text.replace(/^\uFEFF/, "");
+};
+
 const quotedCredentialPattern =
   /\b(api[_-]?key|access[_-]?token|client[_-]?secret|private[_-]?key|credential|authorization|token|password|passwd|secret)\b(\s*[:=]\s*)(["'`])([^"'`\r\n]{6,})\3/gi;
 const unquotedCredentialPattern =

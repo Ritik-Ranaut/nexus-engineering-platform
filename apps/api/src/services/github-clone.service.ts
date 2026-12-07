@@ -6,6 +6,7 @@ import path from "node:path";
 import { env } from "../config/env.js";
 import { AppError } from "../utils/app-error.js";
 import {
+  decodeRepositoryFileContent,
   isIndexableRepositoryPath,
   normalizeRepositoryPath,
   type RepositoryFileInput
@@ -249,22 +250,17 @@ export const readIndexableFilesFromDirectory = async (
       if (fileStat.size > maximumFileBytes) {
         throw new AppError(413, `Source file ${normalized} exceeds the 1 MB per-file import limit`, "GITHUB_IMPORT_FILE_TOO_LARGE");
       }
+      const bytes = await readFile(fullPath);
+      const content = decodeRepositoryFileContent(bytes);
+      if (content === null) {
+        continue;
+      }
       totalBytes += fileStat.size;
       if (totalBytes > maximumRepositoryBytes) {
         throw new AppError(413, "The repository exceeds the 20 MB source import limit", "GITHUB_IMPORT_SIZE_LIMIT");
       }
       if (files.length >= maximumFiles) {
         throw new AppError(413, `The repository contains more than ${maximumFiles} indexable files`, "GITHUB_IMPORT_FILE_LIMIT");
-      }
-      const bytes = await readFile(fullPath);
-      if (bytes.includes(0)) {
-        throw new AppError(422, `The source file is binary and cannot be indexed: ${normalized}`, "UNSUPPORTED_REPOSITORY_FILE");
-      }
-      let content: string;
-      try {
-        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      } catch {
-        throw new AppError(422, `The source file is not valid UTF-8 text: ${normalized}`, "UNSUPPORTED_REPOSITORY_FILE");
       }
       files.push({ path: normalized, content });
     }

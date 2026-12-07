@@ -467,9 +467,10 @@ describe("project-scoped agent tools", () => {
     const registry = getAgentToolRegistry(project, "owner-1");
     await registry.searchCode({ query: "authentication" });
     await registry.readFile({ filePath: "src/auth.ts" });
+    await registry.readFile({ filePath: "./src/auth.ts" });
     await registry.findReferences({ symbol: "verifyToken" });
     await registry.retrieveContext({ query: "token validation" });
-    expect(find).toHaveBeenCalledTimes(3);
+    expect(find).toHaveBeenCalledTimes(4);
     for (const [filter] of find.mock.calls) {
       expect(filter).toMatchObject({
         ownerId: "owner-1",
@@ -479,6 +480,7 @@ describe("project-scoped agent tools", () => {
     }
     expect(find.mock.calls[0]?.[0]).toHaveProperty("content", expect.any(RegExp));
     expect(find.mock.calls[1]?.[0]).toHaveProperty("filePath", "src/auth.ts");
+    expect(find.mock.calls[2]?.[0]).toHaveProperty("filePath", "src/auth.ts");
     expect(retrieveProjectContext).toHaveBeenCalledWith(
       project,
       "owner-1",

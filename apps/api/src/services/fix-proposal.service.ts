@@ -422,7 +422,11 @@ export const generateFixProposal = async (
     }
     let output: z.infer<typeof generatedPatchSchema>;
     try {
-      output = generatedPatchSchema.parse(JSON.parse(response));
+      const cleanedResponse = response
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/i, "");
+      output = generatedPatchSchema.parse(JSON.parse(cleanedResponse));
     } catch {
       throw new AppError(502, "The model returned an invalid fix proposal structure.", "INVALID_FIX_RESPONSE");
     }

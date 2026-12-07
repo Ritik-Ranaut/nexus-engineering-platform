@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { ProjectNav } from "../components/ProjectNav";
 import {
   ApiError,
   projectApi,
@@ -155,11 +156,7 @@ export function CodeExplorerPage() {
       <header className="workspace-header explorer-header">
         <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
         <div className="explorer-project-title"><span className="project-header-dot" />{project?.name ?? "Code Explorer"}</div>
-        <nav className="issues-nav">
-          <Link className="back-link" to={`/projects/${projectId}/architecture`}>Architecture <span>⌘</span></Link>
-          <Link className="back-link" to={`/projects/${projectId}/chat`}>Project chat <span>→</span></Link>
-          <Link className="back-link" to="/workspace">Workspace <span>↗</span></Link>
-        </nav>
+        <ProjectNav projectId={projectId} active="explorer" />
       </header>
       <section className="explorer-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> CODEBASE INTELLIGENCE · STRUCTURAL INDEX</div>
@@ -219,7 +216,20 @@ export function CodeExplorerPage() {
               <section className="code-view">
                 {selectedFile ? (
                   <>
-                    <header className="code-view-header"><div><span>{selectedFile.filePath}</span><small>{selectedFile.language}</small></div><span>{selectedFile.lineCount} lines</span></header>
+                    <header className="code-view-header">
+                      <div><span>{selectedFile.filePath}</span><small>{selectedFile.language}</small></div>
+                      <div className="code-view-actions">
+                        <Link
+                          className="code-ask-link"
+                          to={`/projects/${projectId}/chat?${new URLSearchParams({
+                            question: `Explain ${selectedFile.filePath} and identify any edge cases or improvements.`
+                          })}`}
+                        >
+                          Ask AI about file →
+                        </Link>
+                        <span>{selectedFile.lineCount} lines</span>
+                      </div>
+                    </header>
                     <div className="code-view-body">
                       <pre aria-label={`Source code for ${selectedFile.filePath}`}><code>{selectedFile.content.split(/\r\n|\r|\n/).map((line, index) => (
                         <span className={`code-line${index + 1 === requestedLine ? " code-line-highlight" : ""}`} id={`source-line-${index + 1}`} key={index}><i>{index + 1}</i><span>{line || " "}</span></span>

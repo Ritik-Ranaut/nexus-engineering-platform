@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { ProjectNav } from "../components/ProjectNav";
 import {
   ApiError,
   engineeringApi,
@@ -181,11 +182,7 @@ export function EngineeringReportsPage() {
       <header className="workspace-header reports-header">
         <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
         <div className="chat-project-title"><span className="project-header-dot" /><span>{project?.name ?? "Engineering reports"}</span></div>
-        <nav className="mission-nav">
-          <Link className="back-link" to={`/projects/${projectId}/missions`}>Missions <span>→</span></Link>
-          <Link className="back-link" to={`/projects/${projectId}/issues`}>Findings <span>→</span></Link>
-          <Link className="back-link" to="/workspace">Workspace <span>↗</span></Link>
-        </nav>
+        <ProjectNav projectId={projectId} active="reports" />
       </header>
       <section className="reports-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> ENGINEERING INTELLIGENCE · REPORTS</div>

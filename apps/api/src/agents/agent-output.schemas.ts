@@ -26,7 +26,7 @@ export const specialistFinalSchema = z.object({
 }).strict();
 
 export const reviewerOutputSchema = z.object({
-  acceptedFindingIndexes: z.array(z.number().int().min(0).max(14)).max(15),
+  acceptedFindingIndexes: z.array(z.number().int().min(0).max(49)).max(50),
   summary: z.string().max(1_000)
 }).strict();
 

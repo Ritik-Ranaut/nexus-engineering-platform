@@ -193,7 +193,11 @@ const narrativeSummary = async (input: {
     `Deterministic category counts: ${JSON.stringify(input.categoryCounts)}`,
     `Evidence-validated finding sample: ${JSON.stringify(sample)}`
   ].join("\n");
-  const summary = reportNarrativeSchema.parse(JSON.parse(await generateText(prompt))).executiveSummary;
+  const rawNarrative = (await generateText(prompt))
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "");
+  const summary = reportNarrativeSchema.parse(JSON.parse(rawNarrative)).executiveSummary;
   const normalizedSummary = summary.toLowerCase();
   const fileReference = /\b[\w.-]+\.(?:c|cpp|h|hpp|cs|go|java|js|jsx|ts|tsx|py|rb|php|rs|sh|sql|vue|svelte|md|json|ya?ml)\b/i;
   const pathReference = /\b[\w.-]+[\\/][\w./\\-]+\b/;

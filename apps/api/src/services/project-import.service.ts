@@ -64,36 +64,36 @@ export const startRepositoryImport = async (projectId: string, ownerId: string) 
   publishStatus(projectId, "validating");
 
   const runImport = async () => {
+    let statusQueue: Promise<unknown> = Promise.resolve();
+    const enqueueStageUpdate = (stage: ImportStatus) => {
+      if (controller.signal.aborted) return;
+      publishStatus(projectId, stage);
+      statusQueue = statusQueue
+        .then(() =>
+          Project.updateOne(
+            { _id: projectId, ownerId, indexingStatus: { $in: inFlightStatuses } },
+            { $set: { indexingStatus: stage } }
+          )
+        )
+        .catch(() => undefined);
+    };
     try {
       const files = await fetchPublicGitHubRepositoryFiles(
         repositoryUrl,
-        (stage) => {
-          void Project.updateOne(
-            { _id: projectId, ownerId },
-            { $set: { indexingStatus: stage } }
-          );
-          publishStatus(projectId, stage);
-        },
+        enqueueStageUpdate,
         controller.signal
       );
-      await Project.updateOne(
-        { _id: projectId, ownerId },
-        { $set: { indexingStatus: "indexing" } }
-      );
-      publishStatus(projectId, "indexing");
+      enqueueStageUpdate("indexing");
+      await statusQueue;
       await indexProjectFiles(projectId, ownerId, files, {
         alreadyClaimed: true,
         signal: controller.signal,
-        onStatus: (stage) => {
-          void Project.updateOne(
-            { _id: projectId, ownerId },
-            { $set: { indexingStatus: stage } }
-          );
-          publishStatus(projectId, stage);
-        }
+        onStatus: enqueueStageUpdate
       });
+      await statusQueue;
       publishStatus(projectId, "ready");
     } catch (error) {
+      await statusQueue;
       const cancelled = error instanceof AppError && error.code === "IMPORT_CANCELLED";
       const importError = error instanceof AppError
         ? error.message

@@ -1517,3 +1517,344 @@ body {
   font-size: 11px !important;
   color: #64748b !important;
 }
+
+/* Workspace Cards, Import Stepper, Shared Subnav & Interactive Polish */
+.text-success { color: #b9d08a !important; }
+.field-hint { color: #7a8391; font-weight: 400; font-size: 11px; }
+
+.project-cards-grid {
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+}
+
+.card-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.project-avatar {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid rgba(185, 208, 138, 0.35);
+  background: linear-gradient(135deg, #21291f, #14181e);
+  color: var(--accent);
+  font: 700 16px Manrope, sans-serif;
+}
+
+.project-title-area {
+  flex: 1;
+  min-width: 0;
+}
+
+.project-title-area h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-repo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8c95a3;
+  font: 11px "DM Mono", monospace;
+}
+
+.project-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font: 10px "DM Mono", monospace;
+  letter-spacing: 0.04em;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #9ba3b0;
+  white-space: nowrap;
+}
+
+.project-status-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.project-status-pill.status-ready {
+  background: rgba(185, 208, 138, 0.12);
+  border-color: rgba(185, 208, 138, 0.32);
+  color: #c5df96;
+}
+
+.project-status-pill.status-pending,
+.project-status-pill.status-validating,
+.project-status-pill.status-cloning,
+.project-status-pill.status-discovering,
+.project-status-pill.status-indexing,
+.project-status-pill.status-analyzing {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.32);
+  color: #7dd3fc;
+}
+
+.project-status-pill.status-failed,
+.project-status-pill.status-cancelled {
+  background: rgba(244, 63, 94, 0.12);
+  border-color: rgba(244, 63, 94, 0.32);
+  color: #fda4af;
+}
+
+.stepper-title {
+  color: #9ec5ff;
+  font: 11px "DM Mono", monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.step-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.step-circle {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03);
+  color: #7d8594;
+  font: 600 10px "DM Mono", monospace;
+}
+
+.step-name {
+  font: 10px "DM Mono", monospace;
+  color: #757e8c;
+  text-transform: capitalize;
+}
+
+.step-node.step-done .step-circle {
+  border-color: rgba(52, 211, 153, 0.5);
+  background: rgba(52, 211, 153, 0.15);
+  color: #6ee7b7;
+}
+
+.step-node.step-done .step-name { color: #6ee7b7; }
+
+.step-node.step-active .step-circle {
+  border-color: #60a5fa;
+  background: rgba(59, 130, 246, 0.22);
+  color: #bfdbfe;
+  box-shadow: 0 0 12px rgba(96, 165, 250, 0.35);
+}
+
+.step-node.step-active .step-name { color: #93c5fd; font-weight: 600; }
+
+.project-card-error {
+  padding: 10px 12px;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  border-radius: 8px;
+  background: rgba(244, 63, 94, 0.09);
+  color: #fda4af;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.languages-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.strip-title {
+  color: #7b8492;
+  font: 10px "DM Mono", monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-right: 4px;
+}
+
+.project-card-footer {
+  display: grid;
+  gap: 12px;
+  margin-top: auto;
+}
+
+.quick-audit-row,
+.retry-row,
+.cancel-row {
+  display: flex;
+}
+
+.retry-button,
+.cancel-button {
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font: 600 11px "DM Mono", monospace;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.retry-button {
+  border: 1px solid rgba(185, 208, 138, 0.4);
+  background: rgba(185, 208, 138, 0.12);
+  color: #d6ecaa;
+}
+
+.retry-button:hover:not(:disabled) {
+  background: rgba(185, 208, 138, 0.22);
+}
+
+.cancel-button {
+  border: 1px solid rgba(244, 63, 94, 0.4);
+  background: rgba(244, 63, 94, 0.1);
+  color: #fda4af;
+}
+
+.cancel-button:hover:not(:disabled) {
+  background: rgba(244, 63, 94, 0.2);
+}
+
+.retry-button:disabled,
+.cancel-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.card-feedback {
+  padding: 9px 12px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.card-feedback-success {
+  border: 1px solid rgba(185, 208, 138, 0.3);
+  background: rgba(185, 208, 138, 0.08);
+  color: #c8e09b;
+}
+
+.card-feedback-error {
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  background: rgba(244, 63, 94, 0.1);
+  color: #fda4af;
+}
+
+/* Unified Subpage Navigation */
+.chat-header .chat-project-title {
+  position: static;
+  transform: none;
+  margin-right: auto;
+  margin-left: 18px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.project-subnav {
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.back-link-active {
+  color: var(--accent) !important;
+  font-weight: 600;
+}
+
+/* Issues Filter Bar & Links */
+.issues-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.5fr) minmax(160px, 0.7fr) minmax(140px, 0.6fr);
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.issues-filters input,
+.issues-filters select {
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #30343c;
+  border-radius: 6px;
+  background: #14181e;
+  color: #e4e6ea;
+  font-size: 12px;
+}
+
+.issue-evidence-link {
+  text-decoration: none;
+  transition: color 0.15s;
+}
+
+.issue-evidence-link:hover {
+  color: var(--accent);
+}
+
+.issue-files a {
+  color: #b7ce8c;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.code-view-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.code-ask-link {
+  padding: 4px 10px;
+  border: 1px solid rgba(185, 208, 138, 0.35);
+  border-radius: 4px;
+  background: rgba(185, 208, 138, 0.1);
+  color: #c9e29b;
+  font: 10px "DM Mono", monospace;
+}
+
+.code-ask-link:hover {
+  background: rgba(185, 208, 138, 0.22);
+}
+
+.composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-stop-button {
+  width: auto !important;
+  padding: 0 10px;
+  border: 1px solid #704447 !important;
+  background: #2a1c20 !important;
+  color: #f0a3a7 !important;
+  font-size: 10px !important;
+  font-weight: 600 !important;
+}
+
+@media (max-width: 720px) {
+  .project-cards-grid {
+    grid-template-columns: 1fr;
+  }
+  .issues-filters {
+    grid-template-columns: 1fr;
+  }
+  .chat-header .chat-project-title {
+    margin-left: 8px;
+  }
+}

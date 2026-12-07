@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { ProjectNav } from "../components/ProjectNav";
 import {
   ApiError,
   projectApi,
@@ -191,12 +192,7 @@ export function ArchitectureExplorerPage() {
       <header className="workspace-header explorer-header">
         <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
         <div className="explorer-project-title"><span className="project-header-dot" />{project?.name ?? "Architecture Explorer"}</div>
-        <nav className="issues-nav">
-          <Link className="back-link" to={`/projects/${projectId}/explorer`}>Code <span>⌘</span></Link>
-          <Link className="back-link" to={`/projects/${projectId}/chat`}>Chat <span>→</span></Link>
-          <Link className="back-link" to={`/projects/${projectId}/issues`}>Findings <span>!</span></Link>
-          <Link className="back-link" to={`/projects/${projectId}/reports`}>Reports <span>▤</span></Link>
-        </nav>
+        <ProjectNav projectId={projectId} active="architecture" />
       </header>
       <section className="architecture-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> CODEBASE INTELLIGENCE · STATIC RELATIONSHIPS</div>

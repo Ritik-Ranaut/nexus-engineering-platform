@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
+import { ProjectNav } from "../components/ProjectNav";
 import { io, type Socket } from "socket.io-client";
 import {
   ApiError,
@@ -194,11 +195,7 @@ export function MissionCenterPage() {
       <header className="workspace-header mission-header">
         <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
         <div className="chat-project-title"><span className="project-header-dot" /><span>{project?.name ?? (loading ? "Loading project…" : "Mission Center")}</span></div>
-        <nav className="mission-nav">
-          <Link className="back-link" to={`/projects/${projectId}/chat`}>Chat <span>→</span></Link>
-          <Link className="back-link" to={`/projects/${projectId}/issues`}>Findings <span>→</span></Link>
-          <Link className="back-link" to="/workspace">Workspace <span>↗</span></Link>
-        </nav>
+        <ProjectNav projectId={projectId} active="missions" />
       </header>
       <section className="mission-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> MISSION CONTROL <span className={`realtime-indicator${socketConnected ? " realtime-connected" : ""}`}><i />{socketConnected ? "LIVE" : "RECONNECTING"}</span></div>

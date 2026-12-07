@@ -89,12 +89,43 @@ describe("static architecture analysis", () => {
       verificationStatus: "statically_confirmed"
     });
   });
+
+  it("resolves Python relative imports and classifies config files accurately", () => {
+    const architecture = analyzeProjectFiles([
+      { path: "app/main.py", content: "from .utils import helper\n" },
+      { path: "app/utils.py", content: "def helper():\n    return True\n" },
+      { path: "tsconfig.api.json", content: "{}" },
+      { path: "Dockerfile", content: "FROM node:20" }
+    ]);
+
+    expect(architecture.nodes.find((node) => node.filePath === "tsconfig.api.json"))
+      .toMatchObject({ category: "configuration" });
+    expect(architecture.nodes.find((node) => node.filePath === "Dockerfile"))
+      .toMatchObject({ category: "configuration" });
+    expect(architecture.relationships).toContainEqual(expect.objectContaining({
+      source: "app/main.py",
+      target: "app/utils.py",
+      type: "IMPORTS",
+      evidence: ".utils"
+    }));
+  });
 });
 
 describe("repository source safety", () => {
   it("rejects traversal and absolute paths", () => {
     expect(() => normalizeRepositoryPath("../../outside.ts")).toThrow();
     expect(() => normalizeRepositoryPath("C:\\private\\secret.ts")).toThrow();
+  });
+
+  it("excludes lockfiles and minified bundles from indexing", () => {
+    const files = prepareRepositoryFiles([
+      { path: "package-lock.json", content: '{"lockfileVersion": 3}' },
+      { path: "pnpm-lock.yaml", content: "lockfileVersion: '9.0'" },
+      { path: "dist/app.min.js", content: "console.log(1)" },
+      { path: "public/vendor.min.js", content: "console.log(2)" },
+      { path: "src/index.ts", content: "export const ok = true;" }
+    ]);
+    expect(files).toEqual([{ path: "src/index.ts", content: "export const ok = true;" }]);
   });
 
   it("omits secret files and redacts common inline credentials", () => {

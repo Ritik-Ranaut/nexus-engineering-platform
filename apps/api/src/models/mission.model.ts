@@ -99,7 +99,7 @@ const missionSchema = new Schema(
     startedAt: Date,
     completedAt: Date
   },
-  { timestamps: true, versionKey: false }
+  { timestamps: true, versionKey: false, suppressReservedKeysWarning: true }
 );
 
 missionSchema.index({ userId: 1, projectId: 1, createdAt: -1 });

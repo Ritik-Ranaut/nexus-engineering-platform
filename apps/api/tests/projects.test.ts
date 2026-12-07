@@ -407,6 +407,35 @@ describe("project context API", () => {
     });
   });
 
+  it("extracts manifest dependency edges for Python and Go repositories", async () => {
+    vi.mocked(embedChunks).mockImplementation(async (chunks) =>
+      chunks.map(() => [0.1, 0.2, 0.3])
+    );
+    const owner = request.agent(app);
+    await register(owner, `polyglot-${crypto.randomUUID()}@example.com`);
+    const projectResponse = await owner.post("/api/projects").send({ name: "Polyglot Repo" }).expect(201);
+    const projectId = projectResponse.body.data.project.id as string;
+    await owner.post(`/api/projects/${projectId}/index`).send({
+      files: [
+        { path: "requirements.txt", content: "fastapi>=0.110.0\npydantic==2.6.0\n# comment\n" },
+        { path: "go.mod", content: "module example.com/app\n\ngo 1.22\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.9.1\n)\n" }
+      ]
+    }).expect(200);
+    const response = await owner.get(`/api/projects/${projectId}/architecture/graph`).expect(200);
+    expect(response.body.data.graph.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        source: "requirements.txt",
+        target: "package:fastapi",
+        type: "DEPENDS_ON"
+      }),
+      expect.objectContaining({
+        source: "go.mod",
+        target: "package:github.com/gin-gonic/gin",
+        type: "DEPENDS_ON"
+      })
+    ]));
+  });
+
   it("updates only changed files and reuses indexed vectors for unchanged files", async () => {
     vi.mocked(embedChunks).mockImplementation(async (chunks) =>
       chunks.map(() => [0.1, 0.2, 0.3])

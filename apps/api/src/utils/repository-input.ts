@@ -12,9 +12,16 @@ const sensitiveFileNames = new Set([
   "credentials", "secrets.json"
 ]);
 
+const excludedGeneratedFileNames = new Set([
+  "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml",
+  "yarn.lock", "bun.lock", "bun.lockb", "composer.lock",
+  "gemfile.lock", "poetry.lock", "pipfile.lock", "cargo.lock"
+]);
+
 const specialFileNames = new Set([
   "dockerfile", "makefile", "cmakelists.txt", "readme", "license", "licence",
-  "contributing", "changelog", "gemfile", "procfile", "jenkinsfile", "vagrantfile", "brewfile"
+  "contributing", "changelog", "gemfile", "procfile", "jenkinsfile", "vagrantfile", "brewfile",
+  "go.mod"
 ]);
 
 export interface RepositoryFileInput {
@@ -45,8 +52,10 @@ const shouldIndex = (filePath: string): boolean => {
   const baseName = lowerPath.split("/").at(-1) ?? lowerPath;
   if (
     sensitiveFileNames.has(baseName) ||
+    excludedGeneratedFileNames.has(baseName) ||
     baseName.startsWith(".env.") ||
     /\.(pem|p12|pfx|key|crt|cer)$/i.test(baseName) ||
+    /\.(min\.js|min\.css|bundle\.js)$/i.test(baseName) ||
     /(^|\/)(node_modules|vendor|\.git|dist|build|coverage|\.next|__pycache__|\.venv|venv|\.turbo|\.nuxt|\.output|target)\//.test(lowerPath)
   ) return false;
   if (specialFileNames.has(baseName)) return true;

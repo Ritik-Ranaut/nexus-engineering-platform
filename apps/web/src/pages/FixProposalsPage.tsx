@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { ProjectNav } from "../components/ProjectNav";
 import { io } from "socket.io-client";
 import {
   ApiError,
@@ -44,6 +45,7 @@ export function FixProposalsPage() {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const reviewedProposalIds = useRef<Set<string>>(new Set());
 
   const loadProposalList = useCallback(async () => {
     const result = await fixProposalApi.list(projectId);
@@ -110,9 +112,13 @@ export function FixProposalsPage() {
       fixProposalApi.listVerifications(projectId, selectedProposalId)
     ]).then(async ([value, runs]) => {
       if (!active) return;
-      const reviewed = await fixProposalApi.reviewed(projectId, value.proposalId);
+      let nextProposal = value;
+      if (value.status === "AWAITING_APPROVAL" && !reviewedProposalIds.current.has(value.proposalId)) {
+        reviewedProposalIds.current.add(value.proposalId);
+        nextProposal = await fixProposalApi.reviewed(projectId, value.proposalId).catch(() => value);
+      }
       if (!active) return;
-      setProposal(reviewed);
+      setProposal(nextProposal);
       setVerificationRuns(runs);
       setError(null);
     }).catch((loadError: unknown) => {
@@ -256,11 +262,7 @@ export function FixProposalsPage() {
       <header className="workspace-header fix-header">
         <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
         <div className="chat-project-title"><span className="project-header-dot" /><span>{project?.name ?? "Fix proposals"}</span></div>
-        <nav className="mission-nav">
-          <Link className="back-link" to={`/projects/${projectId}/issues`}>Findings <span>→</span></Link>
-          <Link className="back-link" to={`/projects/${projectId}/explorer`}>Code <span>⌘</span></Link>
-          <Link className="back-link" to="/workspace">Workspace <span>↗</span></Link>
-        </nav>
+        <ProjectNav projectId={projectId} active="fixes" />
       </header>
       <section className="fix-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> ENGINEERING INTELLIGENCE · PROPOSED CHANGES</div>

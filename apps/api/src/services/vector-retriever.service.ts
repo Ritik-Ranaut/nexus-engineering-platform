@@ -128,8 +128,8 @@ export const retrieveProjectContext = async (
     // gracefully fall back to in-memory cosine similarity retrieval so the app works seamlessly.
     const isUnsupportedVectorSearch =
       error instanceof Error &&
-      (/vectorSearch|AtlasCLI|\$search/i.test(error.message) ||
-        (error as unknown as Record<string, unknown>).code === 40324);
+      (/vectorSearch|AtlasCLI|\$search|mongot|unrecognized pipeline stage|search index/i.test(error.message) ||
+        [40324, 31082].includes(Number((error as unknown as Record<string, unknown>).code)));
 
     if (isUnsupportedVectorSearch) {
       const matchFilter: Record<string, unknown> = {

@@ -74,10 +74,11 @@ export const getAgentToolRegistry = (
     },
     async readFile(input: AgentToolInput): Promise<AgentToolSource[]> {
       if (!input.filePath) throw new AppError(400, "readFile requires a file path", "INVALID_TOOL_INPUT");
-      return CodeChunk.find({ ...baseFilter, filePath: input.filePath })
+      const normalizedPath = input.filePath.trim().replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
+      return CodeChunk.find({ ...baseFilter, filePath: normalizedPath })
         .select("filePath language symbolContext startLine endLine content")
         .sort({ startLine: 1 })
-        .limit(12)
+        .limit(20)
         .lean()
         .then((chunks) => chunks.map(asSource));
     },

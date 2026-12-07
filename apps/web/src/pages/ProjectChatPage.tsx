@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { ProjectNav } from "../components/ProjectNav";
 import {
   ApiError,
   projectApi,
@@ -207,11 +208,7 @@ export function ProjectChatPage() {
           <span>{loadingProject ? "Loading project…" : project?.name ?? "Project unavailable"}</span>
           {project?.indexingStatus === "ready" && <span className="project-header-status">INDEXED</span>}
         </div>
-        <nav className="chat-project-nav">
-          <Link className="back-link" to={`/projects/${projectId}/explorer`}>Explorer <span>⌘</span></Link>
-          <Link className="back-link" to={`/projects/${projectId}/issues`}>Findings <span>→</span></Link>
-          <Link className="back-link" to="/workspace">Projects <span>↗</span></Link>
-        </nav>
+        <ProjectNav projectId={projectId} active="chat" />
       </header>
       <div className="project-chat-workspace">
         <aside className="conversation-rail">
@@ -288,8 +285,11 @@ export function ProjectChatPage() {
                                 <Link
                                   className="source-row"
                                   key={`${source.label}-${source.filePath}-${source.startLine}`}
-                                  to={`/projects/${projectId}/explorer`}
-                                  title={`Open ${source.filePath} in Code Explorer`}
+                                  to={`/projects/${projectId}/explorer?${new URLSearchParams({
+                                    file: source.filePath,
+                                    line: String(source.startLine)
+                                  })}`}
+                                  title={`Open ${source.filePath}:${source.startLine} in Code Explorer`}
                                 >
                                   <span className="source-label">[{source.label}]</span>
                                   <span className="source-file">{source.filePath}</span>
@@ -324,7 +324,17 @@ export function ProjectChatPage() {
                     disabled={streaming || loadingMessages}
                     aria-label="Ask a question about this project"
                   />
-                  <div className="composer-bottom"><span>Project-only retrieval · Enter to send · Shift + Enter for a new line</span><button type="submit" disabled={streaming || !question.trim() || loadingMessages}>{streaming ? <span className="button-spinner" /> : "↑"}</button></div>
+                  <div className="composer-bottom">
+                    <span>Project-only retrieval · Enter to send · Shift + Enter for a new line</span>
+                    <div className="composer-actions">
+                      {streaming && (
+                        <button type="button" className="chat-stop-button" onClick={() => abortRef.current?.abort()}>
+                          Stop
+                        </button>
+                      )}
+                      <button type="submit" disabled={streaming || !question.trim() || loadingMessages}>{streaming ? <span className="button-spinner" /> : "↑"}</button>
+                    </div>
+                  </div>
                 </form>
                 <div className="composer-footnote">Source references are retrieved from this project. NEXUS will say when evidence is insufficient.</div>
               </footer>

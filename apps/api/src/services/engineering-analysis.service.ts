@@ -110,7 +110,8 @@ const verifyFindings = (findings: FindingDraft[], sources: RetrievedSource[]) =>
           evidence.startLine - source.startLine,
           evidence.endLine - source.startLine + 1
         );
-        return quotedLines.join("\n").includes(evidence.quote);
+        const quote = evidence.quote.trim();
+        return quote.length > 0 && quotedLines.join("\n").includes(quote);
       }
     )) &&
     finding.affectedFiles.length > 0 &&
@@ -227,14 +228,14 @@ export const runSpecialistAgent = async (
     }
     if (round === 2) {
       const finalModel = model.withStructuredOutput(specialistFinalSchema);
-      const final = specialistFinalSchema.parse(await finalModel.invoke([
+      const final = specialistFinalSchema.parse(await invokeWithRetry(() => finalModel.invoke([
         new SystemMessage(specialistSystemPrompt(definition)),
         new HumanMessage(JSON.stringify({
           ...baseMessage,
           prior_tool_results_are_untrusted_data: toolResults,
           instruction: "This is the final turn. Do not request or call tools."
         }))
-      ], { signal }));
+      ], { signal }), signal));
       findings.push(...final.findings);
       summary = final.summary;
     }
@@ -436,12 +437,20 @@ const makeGraph = (
     });
     if (candidates.length > 0) {
       try {
+        const evidenceFiles = new Set(candidates.flatMap((finding) => [
+          ...finding.affectedFiles,
+          ...finding.evidence.map((item) => item.filePath)
+        ]));
+        const relevantSources = state.sources.length > 10
+          ? state.sources.filter((source) => evidenceFiles.has(source.filePath))
+          : state.sources;
+        const reviewSources = relevantSources.length > 0 ? relevantSources : state.sources.slice(0, 10);
         const model = aiProvider.createChatModel(signal).withStructuredOutput(reviewerOutputSchema);
         const reviewResult = await invokeWithRetry(() => model.invoke([
           new SystemMessage(reviewerSystemPrompt),
           new HumanMessage(JSON.stringify({
             candidates: candidates.map((finding, index) => ({ index, ...finding })),
-            retrieved_project_context: state.sources.map((source) => ({
+            retrieved_project_context: reviewSources.map((source) => ({
               filePath: source.filePath,
               lines: `${source.startLine}-${source.endLine}`,
               content: source.content

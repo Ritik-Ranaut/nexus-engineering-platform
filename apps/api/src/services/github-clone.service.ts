@@ -322,7 +322,7 @@ export const clonePublicGitHubRepositoryFiles = async (
     request.onProgress?.("discovering");
     return await readIndexableFilesFromDirectory(checkoutDir, subdirectory);
   } finally {
-    await rm(workspaceRoot, { recursive: true, force: true }).catch((error: unknown) => {
+    await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch((error: unknown) => {
       console.error("Could not remove GitHub import workspace", {
         errorType: error instanceof Error ? error.name : "UnknownError"
       });

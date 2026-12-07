@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { ProjectNav } from "../components/ProjectNav";
 import {
   ApiError,
   engineeringApi,
@@ -34,6 +35,9 @@ export function EngineeringIssuesPage() {
   const [runs, setRuns] = useState<EngineeringRun[]>([]);
   const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
   const [goal, setGoal] = useState("Review this project for actionable engineering issues.");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | EngineeringIssue["agent"]>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | IssueStatus>("all");
+  const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,10 +63,23 @@ export function EngineeringIssuesPage() {
     return () => { active = false; };
   }, [projectId]);
 
+  const filteredIssues = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return issues.filter((issue) => {
+      if (categoryFilter !== "all" && issue.agent !== categoryFilter) return false;
+      if (statusFilter !== "all" && issue.status !== statusFilter) return false;
+      if (query) {
+        const haystack = `${issue.title} ${issue.description} ${issue.affectedFiles.join(" ")} ${issue.agent}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
+      return true;
+    });
+  }, [issues, categoryFilter, statusFilter, searchTerm]);
+
   const groupedIssues = useMemo(() => Object.fromEntries(
-    severityOrder.map((severity) => [severity, issues.filter((issue) => issue.severity === severity)])
-  ) as Record<IssueSeverity, EngineeringIssue[]>, [issues]);
-  const activeIssue = issues.find((issue) => issue.issueId === selectedIssue) ?? null;
+    severityOrder.map((severity) => [severity, filteredIssues.filter((issue) => issue.severity === severity)])
+  ) as Record<IssueSeverity, EngineeringIssue[]>, [filteredIssues]);
+  const activeIssue = filteredIssues.find((issue) => issue.issueId === selectedIssue) ?? null;
 
   const runAnalysis = async () => {
     setAnalyzing(true);
@@ -105,10 +122,7 @@ export function EngineeringIssuesPage() {
       <header className="workspace-header issues-header">
         <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
         <div className="chat-project-title"><span className="project-header-dot" /><span>{project?.name ?? (loading ? "Loading project…" : "Project analysis")}</span></div>
-        <nav className="issues-nav">
-          <Link className="back-link" to={`/projects/${projectId}/chat`}>Project chat <span>→</span></Link>
-          <Link className="back-link" to="/workspace">Workspace <span>↗</span></Link>
-        </nav>
+        <ProjectNav projectId={projectId} active="issues" />
       </header>
       <section className="issues-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> ENGINEERING INTELLIGENCE</div>
@@ -151,7 +165,45 @@ export function EngineeringIssuesPage() {
             <p>Run a bounded analysis to inspect indexed project context with the available engineering specialists.</p>
           </div>
         ) : (
-          <div className="issues-layout">
+          <>
+            <div className="issues-filters">
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(event) => setSearchTerm(event.target.value)}
+                placeholder="Filter findings by title, file, or category…"
+                aria-label="Filter findings"
+              />
+              <select
+                value={categoryFilter}
+                onChange={(event) => setCategoryFilter(event.target.value as "all" | EngineeringIssue["agent"])}
+                aria-label="Filter by category"
+              >
+                <option value="all">All specialists ({issues.length})</option>
+                {Object.entries(agentLabels).map(([key, label]) => (
+                  <option key={key} value={key}>{label}</option>
+                ))}
+              </select>
+              <select
+                value={statusFilter}
+                onChange={(event) => setStatusFilter(event.target.value as "all" | IssueStatus)}
+                aria-label="Filter by status"
+              >
+                <option value="all">All statuses</option>
+                <option value="open">Open</option>
+                <option value="accepted">Accepted</option>
+                <option value="resolved">Resolved</option>
+                <option value="dismissed">Dismissed</option>
+              </select>
+            </div>
+            {filteredIssues.length === 0 ? (
+              <div className="issues-empty">
+                <span className="empty-mark">⌕</span>
+                <h2>No findings match your filters</h2>
+                <p>Clear or adjust the category, status, or search filter to inspect all {issues.length} findings.</p>
+              </div>
+            ) : (
+            <div className="issues-layout">
             <div className="issue-groups">
               {severityOrder.map((severity) => groupedIssues[severity].length > 0 && (
                 <section className="issue-group" key={severity}>
@@ -186,13 +238,26 @@ export function EngineeringIssuesPage() {
                 <h3>Evidence</h3>
                 {activeIssue.evidence.map((evidence, index) => (
                   <div className="issue-evidence" key={`${evidence.filePath}-${evidence.startLine}-${index}`}>
-                    <div className="issue-evidence-file">{evidence.filePath}<span>Lines {evidence.startLine}-{evidence.endLine}</span></div>
+                    <Link
+                      className="issue-evidence-file issue-evidence-link"
+                      to={`/projects/${projectId}/explorer?${new URLSearchParams({
+                        file: evidence.filePath,
+                        line: String(evidence.startLine)
+                      })}`}
+                      title={`Open ${evidence.filePath}:${evidence.startLine} in Code Explorer`}
+                    >
+                      {evidence.filePath}<span>Lines {evidence.startLine}-{evidence.endLine} ↗</span>
+                    </Link>
                     <pre><code>{evidence.quote}</code></pre>
                     <p>{evidence.explanation}</p>
                   </div>
                 ))}
                 <h3>Affected files</h3>
-                <ul className="issue-files">{activeIssue.affectedFiles.map((file) => <li key={file}>{file}</li>)}</ul>
+                <ul className="issue-files">{activeIssue.affectedFiles.map((file) => (
+                  <li key={file}>
+                    <Link to={`/projects/${projectId}/explorer?${new URLSearchParams({ file })}`}>{file}</Link>
+                  </li>
+                ))}</ul>
                 <h3>Recommendation</h3>
                 <p>{activeIssue.recommendation}</p>
                 <Link
@@ -215,7 +280,9 @@ export function EngineeringIssuesPage() {
                 </label>
               </article>
             )}
-          </div>
+            </div>
+            )}
+          </>
         )}
       </section>
     </main>

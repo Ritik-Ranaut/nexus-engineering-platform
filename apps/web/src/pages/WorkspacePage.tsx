@@ -50,6 +50,8 @@ export function WorkspacePage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState("Checking local model…");
   const [summaries, setSummaries] = useState<Record<string, ProjectSummaryData>>({});
+  const [cardMessages, setCardMessages] = useState<Record<string, { kind: "error" | "success"; text: string }>>({});
+  const prevStatusRef = useRef<Record<string, Project["indexingStatus"]>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const directoryInput = useRef<HTMLInputElement>(null);
 
@@ -67,13 +69,20 @@ export function WorkspacePage() {
 
   useEffect(() => { void loadProjects(); }, [loadProjects]);
 
-  // Load project summaries (structure & engineering runs) for ready projects
+  // Load project summaries (structure & engineering runs) for ready projects, and refresh after re-imports
   useEffect(() => {
     const readyProjects = projects.filter((p) => p.indexingStatus === "ready");
-    if (readyProjects.length === 0) return;
+    const projectsToLoad = readyProjects.filter((p) => {
+      const prev = prevStatusRef.current[p.id];
+      const justFinishedImport = prev !== undefined && prev !== "ready";
+      return !summaries[p.id] || justFinishedImport;
+    });
+    for (const p of projects) {
+      prevStatusRef.current[p.id] = p.indexingStatus;
+    }
+    if (projectsToLoad.length === 0) return;
 
-    for (const p of readyProjects) {
-      if (summaries[p.id]) continue;
+    for (const p of projectsToLoad) {
       Promise.allSettled([
         projectApi.structure(p.id),
         engineeringApi.listRuns(p.id)
@@ -92,24 +101,29 @@ export function WorkspacePage() {
             runsCount: runs.length,
             criticalIssues,
             highIssues,
-            analyzing: false,
+            analyzing: prev[p.id]?.analyzing ?? false,
             analyzed: runs.length > 0
           }
         }));
       });
     }
-  }, [projects]);
+  }, [projects, summaries]);
 
   const runProjectAudit = async (projectId: string) => {
+    setCardMessages((prev) => {
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
     setSummaries((prev) => ({
       ...prev,
       [projectId]: { ...(prev[projectId] ?? { fileCount: 0, languages: [], runsCount: 0, criticalIssues: 0, highIssues: 0, analyzed: false }), analyzing: true }
     }));
     try {
-      const result = await engineeringApi.run(projectId, "Comprehensive security and architecture analysis");
+      const result = await engineeringApi.run(projectId, "Comprehensive security, code quality, performance, testing, and documentation analysis");
       const criticalIssues = result.issues.filter((i) => i.severity === "critical").length;
       const highIssues = result.issues.filter((i) => i.severity === "high").length;
-      
+
       // Auto-generate project health report from the completed analysis run
       engineeringReportApi.generate(projectId, "project_health").catch((e) => {
         console.warn("Auto-report generation background note:", e);
@@ -126,13 +140,17 @@ export function WorkspacePage() {
           analyzed: true
         }
       }));
-      setSuccessMessage(`AI Analysis completed: ${result.issues.length} verified findings detected across ${result.run.selectedAgents?.join(", ") || "specialists"}. Project Health Report generated!`);
+      const message = `AI Analysis completed: ${result.issues.length} verified findings detected across ${result.run.selectedAgents?.join(", ") || "specialists"}. Project Health Report generated.`;
+      setSuccessMessage(message);
+      setCardMessages((prev) => ({ ...prev, [projectId]: { kind: "success", text: message } }));
     } catch (auditErr) {
+      const message = auditErr instanceof Error ? auditErr.message : "AI analysis failed";
       setSummaries((prev) => ({
         ...prev,
         [projectId]: { ...(prev[projectId] ?? { fileCount: 0, languages: [], runsCount: 0, criticalIssues: 0, highIssues: 0, analyzed: false }), analyzing: false }
       }));
-      setError(auditErr instanceof Error ? auditErr.message : "AI analysis failed");
+      setError(message);
+      setCardMessages((prev) => ({ ...prev, [projectId]: { kind: "error", text: message } }));
     }
   };
 
@@ -501,6 +519,15 @@ export function WorkspacePage() {
                       </div>
                     )}
 
+                    {cardMessages[project.id] && (
+                      <div
+                        className={`card-feedback ${cardMessages[project.id]!.kind === "error" ? "card-feedback-error" : "card-feedback-success"}`}
+                        role={cardMessages[project.id]!.kind === "error" ? "alert" : "status"}
+                      >
+                        {cardMessages[project.id]!.text}
+                      </div>
+                    )}
+
                     {/* Card Actions */}
                     <div className="project-card-footer">
                       {project.indexingStatus === "ready" && (
@@ -522,6 +549,7 @@ export function WorkspacePage() {
                             <Link className="action-pill" to={`/projects/${project.id}/issues`}>Issues <span>↗</span></Link>
                             <Link className="action-pill" to={`/projects/${project.id}/missions`}>Missions</Link>
                             <Link className="action-pill" to={`/projects/${project.id}/reports`}>Reports <span>▤</span></Link>
+                            <Link className="action-pill" to={`/projects/${project.id}/fixes`}>Fixes <span>⌁</span></Link>
                           </div>
                         </>
                       )}

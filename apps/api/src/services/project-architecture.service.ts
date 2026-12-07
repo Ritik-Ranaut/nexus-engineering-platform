@@ -58,7 +58,15 @@ const categoryPatterns: [ArchitectureCategory, RegExp[]][] = [
   ["component", [/(^|\/)components?(\/|$)/, /\.(component|components)\.[^.]+$/]],
   ["hook", [/(^|\/)hooks?(\/|$)/, /(^|\/)use[A-Z][^/]*\.[^.]+$/]],
   ["utility", [/(^|\/)utils?(\/|$)/, /(^|\/)lib(\/|$)/]],
-  ["configuration", [/(^|\/)config(uration)?(\/|$)/, /(^|\/)(vite|webpack|jest|vitest|eslint|prettier)\.config\./, /(^|\/)(package|tsconfig|settings)\.[^/]+$/]]
+  ["configuration", [
+    /(^|\/)config(uration)?(\/|$)/,
+    /(^|\/)(vite|vitest|webpack|jest|eslint|prettier|tailwind|postcss|next|babel|rollup)\.config\./,
+    /(^|\/)\.?eslintrc(\.[^/]+)?$/,
+    /(^|\/)\.?prettierrc(\.[^/]+)?$/,
+    /(^|\/)(package|settings)\.[^/]+$/,
+    /(^|\/)tsconfig(\.[^/]+)?\.json$/,
+    /(^|\/)(dockerfile|makefile|docker-compose(\.[^/]+)?\.ya?ml)$/
+  ]]
 ];
 
 const classifyFile = (filePath: string): ArchitectureCategory => {
@@ -148,14 +156,22 @@ export const analyzeProjectFiles = (files: SafeRepositoryFile[]) => {
   for (const file of files) {
     for (const specifier of extractImports(file.content, file.path)) {
       if (!specifier.startsWith(".")) continue;
-      const base = path.posix.normalize(path.posix.join(path.posix.dirname(file.path), specifier));
+      let relativeSpecifier = specifier;
+      if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+        const leadingDots = specifier.match(/^\.+/)?.[0].length ?? 0;
+        const remainder = specifier.slice(leadingDots).replace(/\./g, "/");
+        const prefix = leadingDots <= 1 ? "./" : "../".repeat(leadingDots - 1);
+        relativeSpecifier = `${prefix}${remainder}`;
+      }
+      const base = path.posix.normalize(path.posix.join(path.posix.dirname(file.path), relativeSpecifier));
       const sourceExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".vue"];
       const knownExtension = path.posix.extname(base);
       const extensionlessBase = knownExtension ? base.slice(0, -knownExtension.length) : base;
       const candidates = [
         base,
         ...sourceExtensions.map((extension) => `${extensionlessBase}${extension}`),
-        ...[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".py"].map((extension) => `${base}/index${extension}`)
+        ...[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx"].map((extension) => `${base}/index${extension}`),
+        `${base}/__init__.py`
       ];
       const target = candidates.find((candidate) => byPath.has(candidate));
       if (target) {

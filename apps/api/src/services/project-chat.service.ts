@@ -101,7 +101,8 @@ export const streamProjectAnswer = async (input: {
       input.project,
       input.ownerId,
       input.question,
-      input.topK
+      input.topK,
+      input.signal
     );
     const publicSources = visibleSources(sources);
     input.onSources(publicSources);

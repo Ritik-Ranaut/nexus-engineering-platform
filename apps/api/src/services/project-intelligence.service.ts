@@ -225,60 +225,126 @@ const graphForProject = async (projectId: string, ownerId: string) => {
   const invalidPackageManifests: string[] = [];
   const manifests = await ProjectFile.find({
     ...activeFilter(projectId, ownerId, project.activeGeneration),
-    filePath: /(^|\/)package\.json$/
+    filePath: /(^|\/)(?:package\.json|requirements\.txt|go\.mod|Cargo\.toml)$/
   }).select("filePath content").sort({ filePath: 1 }).lean();
+
+  const addDependencyEdge = (
+    manifestPath: string,
+    name: string,
+    version: string,
+    dependencyType: string,
+    evidence: string
+  ) => {
+    if (
+      name.length === 0 ||
+      name.length > 256 ||
+      version.length > 256 ||
+      !/^[\w@./+*-]+$/.test(name)
+    ) return;
+    const id = `package:${name}`;
+    if (!nodes.some((node) => node.id === id)) {
+      nodes.push({
+        id,
+        projectId,
+        name,
+        type: "package",
+        language: "package",
+        description: `${dependencyType} dependency · ${version}`,
+        analysisSource: "package_manifest",
+        confidence: 1,
+        verificationStatus: "manifest_declared",
+        category: "package",
+        imports: [],
+        symbols: []
+      });
+    }
+    const edgeId = `${manifestPath}:DEPENDS_ON:${name}:${dependencyType}`;
+    if (!edges.some((edge) => edge.id === edgeId)) {
+      edges.push({
+        id: edgeId,
+        source: manifestPath,
+        target: id,
+        type: "DEPENDS_ON",
+        evidence,
+        sourceOfInference: "package_manifest",
+        confidence: 1,
+        verificationStatus: "manifest_declared"
+      });
+    }
+  };
+
   for (const manifest of manifests) {
-    try {
-      const parsed: unknown = JSON.parse(manifest.content);
-      if (typeof parsed === "object" && parsed !== null) {
-        const dependencyGroups = [
-          ["dependencies", "runtime"],
-          ["devDependencies", "development"],
-          ["peerDependencies", "peer"]
-        ] as const;
-        for (const [field, dependencyType] of dependencyGroups) {
-          const value = (parsed as Record<string, unknown>)[field];
-          if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
-          for (const [name, version] of Object.entries(value)) {
-            if (
-              typeof version !== "string" ||
-              name.length > 256 ||
-              version.length > 256 ||
-              !/^[\w@./+*-]+$/.test(name)
-            ) continue;
-            const id = `package:${name}`;
-            if (!nodes.some((node) => node.id === id)) {
-              nodes.push({
-                id,
-                projectId,
-                name,
-                type: "package",
-                language: "package",
-                description: `${dependencyType} dependency · ${version}`,
-                analysisSource: "package_manifest",
-                confidence: 1,
-                verificationStatus: "manifest_declared",
-                category: "package",
-                imports: [],
-                symbols: []
-              });
+    if (manifest.filePath.endsWith("package.json")) {
+      try {
+        const parsed: unknown = JSON.parse(manifest.content);
+        if (typeof parsed === "object" && parsed !== null) {
+          const dependencyGroups = [
+            ["dependencies", "runtime"],
+            ["devDependencies", "development"],
+            ["peerDependencies", "peer"]
+          ] as const;
+          for (const [field, dependencyType] of dependencyGroups) {
+            const value = (parsed as Record<string, unknown>)[field];
+            if (typeof value !== "object" || value === null || Array.isArray(value)) continue;
+            for (const [name, version] of Object.entries(value)) {
+              if (typeof version !== "string") continue;
+              addDependencyEdge(manifest.filePath, name, version, dependencyType, `${field}.${name} = ${version}`);
             }
-            edges.push({
-              id: `${manifest.filePath}:DEPENDS_ON:${name}:${dependencyType}`,
-              source: manifest.filePath,
-              target: id,
-              type: "DEPENDS_ON",
-              evidence: `${field}.${name} = ${version}`,
-              sourceOfInference: "package_manifest",
-              confidence: 1,
-              verificationStatus: "manifest_declared"
-            });
           }
         }
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        invalidPackageManifests.push(manifest.filePath);
       }
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      invalidPackageManifests.push(manifest.filePath);
+      continue;
+    }
+
+    if (manifest.filePath.endsWith("requirements.txt")) {
+      for (const rawLine of manifest.content.split(/\r?\n/)) {
+        const line = rawLine.split("#")[0]?.trim() ?? "";
+        if (!line || line.startsWith("-")) continue;
+        const match = line.match(/^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*([<>=!~].+)?$/);
+        if (match?.[1]) {
+          const version = match[2]?.trim() || "*";
+          addDependencyEdge(manifest.filePath, match[1], version, "runtime", `requirements.txt: ${line}`);
+        }
+      }
+      continue;
+    }
+
+    if (manifest.filePath.endsWith("go.mod")) {
+      let inRequireBlock = false;
+      for (const rawLine of manifest.content.split(/\r?\n/)) {
+        const line = rawLine.split("//")[0]?.trim() ?? "";
+        if (!line) continue;
+        if (/^require\s*\($/.test(line)) { inRequireBlock = true; continue; }
+        if (inRequireBlock && line === ")") { inRequireBlock = false; continue; }
+        const reqMatch = inRequireBlock
+          ? line.match(/^([^\s]+)\s+(v[^\s]+)$/)
+          : line.match(/^require\s+([^\s]+)\s+(v[^\s]+)$/);
+        if (reqMatch?.[1] && reqMatch[2]) {
+          addDependencyEdge(manifest.filePath, reqMatch[1], reqMatch[2], "runtime", `go.mod: ${reqMatch[1]} ${reqMatch[2]}`);
+        }
+      }
+      continue;
+    }
+
+    if (manifest.filePath.endsWith("Cargo.toml")) {
+      let section: "runtime" | "development" | null = null;
+      for (const rawLine of manifest.content.split(/\r?\n/)) {
+        const line = rawLine.split("#")[0]?.trim() ?? "";
+        if (!line) continue;
+        if (line.startsWith("[")) {
+          section = line === "[dependencies]" ? "runtime" : line === "[dev-dependencies]" ? "development" : null;
+          continue;
+        }
+        if (!section) continue;
+        const depMatch = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]+)"|\{[^}]*version\s*=\s*"([^"]+)")/);
+        if (depMatch?.[1]) {
+          const version = depMatch[2] ?? depMatch[3] ?? "*";
+          addDependencyEdge(manifest.filePath, depMatch[1], version, section, `Cargo.toml: ${depMatch[1]} = ${version}`);
+        }
+      }
     }
   }
   return { project, nodes, edges, totalNodes: nodes.length, invalidPackageManifests, invalidGraphData };

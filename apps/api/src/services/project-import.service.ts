@@ -270,7 +270,9 @@ const runPostIndexAnalysis = async (
       : "AI multi-agent analysis could not complete; static analysis and code intelligence remain available.";
     console.warn("Automatic AI analysis finished partially", {
       projectId,
-      errorType: error instanceof Error ? error.name : "UnknownError"
+      errorType: error instanceof Error ? error.name : "UnknownError",
+      errorCode: error instanceof AppError ? error.code : undefined,
+      errorMessage: error instanceof AppError ? error.message : undefined
     });
     const fallbackReport = await generateEngineeringReport(projectId, ownerId, {
       reportType: "project_health"

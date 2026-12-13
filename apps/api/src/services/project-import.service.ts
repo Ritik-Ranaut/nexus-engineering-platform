@@ -225,17 +225,25 @@ const runPostIndexAnalysis = async (
       projectId,
       errorType: error instanceof Error ? error.name : "UnknownError"
     });
+    const fallbackReport = await generateEngineeringReport(projectId, ownerId, {
+      reportType: "project_health"
+    }).catch(() => null);
     await updateJobStage(
       jobId,
       "PARTIALLY_COMPLETED",
       100,
-      "Import & static analysis complete; AI analysis unavailable",
+      "Import & static analysis complete; AI analysis finished partially",
       { ANALYZING: { status: "failed", message: warning } },
-      { generation, warnings: [warning] }
+      {
+        generation,
+        warnings: [warning],
+        ...(fallbackReport ? { reportId: fallbackReport.reportId } : {})
+      }
     );
     publishStatus(projectId, "ready", {
       jobStatus: "PARTIALLY_COMPLETED",
       progressPercent: 100,
+      reportId: fallbackReport?.reportId,
       message: warning
     });
   }

@@ -314,13 +314,15 @@ const makeGraph = (
       const scope = { ownerId, projectId, generation: project.activeGeneration };
       const [arch, files] = await Promise.all([
         ProjectArchitecture.findOne(scope).select("summary").lean().catch(() => null),
-        ProjectFile.find(scope).select("filePath language category").sort({ filePath: 1 }).limit(120).lean().catch(() => [])
+        ProjectFile.find(scope).select("filePath language category").sort({ filePath: 1 }).limit(40).lean().catch(() => [])
       ]);
       if (arch?.summary || files.length > 0) {
+        const archSummary = (arch?.summary ?? {}) as Record<string, unknown>;
         projectOverview = {
-          fileCount: files.length,
           sampleFiles: files.map((file) => `${file.filePath} (${file.language}, ${file.category})`),
-          architectureSummary: arch?.summary ?? {}
+          detectedStack: archSummary.detectedStack ?? {},
+          apiEndpointCount: Array.isArray(archSummary.apiEndpoints) ? archSummary.apiEndpoints.length : 0,
+          databaseModelCount: Array.isArray(archSummary.databaseModels) ? archSummary.databaseModels.length : 0
         };
       }
     }

@@ -52,7 +52,9 @@ export const invokeWithRetry = async <T>(
     } catch (error) {
       if (signal?.aborted) throw error;
       lastError = error;
-      logRetry("invoke", attempt + 1, attempt < retries, error);
+      const timedOut = isTimeoutError(error);
+      logRetry("invoke", attempt + 1, !timedOut && attempt < retries, error);
+      if (timedOut) break;
       if (attempt < retries) await wait(250 * 2 ** attempt, signal);
     }
   }
@@ -114,8 +116,9 @@ export async function* streamChat(
       if (signal?.aborted) {
         throw new AppError(499, "The AI request was cancelled", "REQUEST_CANCELLED");
       }
-      logRetry("stream", attempt + 1, !emitted && attempt < env.AI_CHAT_RETRIES, error);
-      if (emitted || attempt >= env.AI_CHAT_RETRIES) throw providerError(error);
+      const timedOut = isTimeoutError(error);
+      logRetry("stream", attempt + 1, !timedOut && !emitted && attempt < env.AI_CHAT_RETRIES, error);
+      if (timedOut || emitted || attempt >= env.AI_CHAT_RETRIES) throw providerError(error);
       await wait(250 * 2 ** attempt, signal);
     }
   }

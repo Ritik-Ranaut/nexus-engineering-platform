@@ -278,10 +278,12 @@ export const indexProjectFiles = async (
     });
 
     // Verify stored files & chunks match the expected indexed file count and persist the ImportManifest
-    const [storedFileCount, storedChunkFileIds] = await Promise.all([
-      ProjectFile.countDocuments({ ownerId, projectId, generation }),
+    const [storedFileIds, storedChunkFileIds] = await Promise.all([
+      ProjectFile.distinct("fileId", { ownerId, projectId, generation }),
       CodeChunk.distinct("fileId", { ownerId, projectId, generation })
     ]);
+    const storedFileSet = new Set(storedFileIds.map(String));
+    const storedChunkSet = new Set(storedChunkFileIds.map(String));
     const fileMap = new Map(nextFiles.map((file, idx) => [
       file.path,
       {
@@ -292,8 +294,8 @@ export const indexProjectFiles = async (
     ]));
 
     const discoveredEntries = options.discovery?.manifestEntries;
-    const manifestEntries = discoveredEntries && discoveredEntries.length > 0
-      ? discoveredEntries.slice(0, 1_500).map((entry) => {
+    const rawManifestEntries = discoveredEntries && discoveredEntries.length > 0
+      ? discoveredEntries.map((entry) => {
         const stored = fileMap.get(entry.filePath);
         return {
           filePath: entry.filePath,
@@ -328,21 +330,57 @@ export const indexProjectFiles = async (
           contentHash: file.contentHash,
           status: "indexed" as const
         }))
-      ].slice(0, 1_500);
+      ];
 
-    const excludedCount = manifestEntries.filter((e) => e.status === "excluded").length;
-    const failedCount = manifestEntries.filter((e) => e.status === "failed").length;
+    const statusRank: Record<"failed" | "indexed" | "excluded", number> = {
+      failed: 0,
+      indexed: 1,
+      excluded: 2
+    };
+    const excludedCount = rawManifestEntries.filter((e) => e.status === "excluded").length;
+    const failedCount = rawManifestEntries.filter((e) => e.status === "failed").length;
+    const manifestEntries = [...rawManifestEntries]
+      .sort((a, b) => statusRank[a.status] - statusRank[b.status] || a.filePath.localeCompare(b.filePath))
+      .slice(0, 1_500);
+
+    const unstoredFiles = nextFiles.filter((file) => !storedFileSet.has(file.fileId));
+    const unchunkedFiles = nextFiles.filter(
+      (file) => file.content.trim().length > 0 && !storedChunkSet.has(file.fileId)
+    );
+    const verifiedIndexedCount = nextFiles.filter(
+      (file) =>
+        storedFileSet.has(file.fileId) &&
+        (file.content.trim().length === 0 || storedChunkSet.has(file.fileId))
+    ).length;
+
     const totalDiscovered = Math.max(
       options.discovery?.totalDiscovered ?? (nextFiles.length + excludedCount + failedCount),
       nextFiles.length
     );
-    const integrityVerified = storedFileCount === nextFiles.length && storedChunkFileIds.length === nextFiles.length && failedCount === 0;
+    const integrityVerified =
+      unstoredFiles.length === 0 &&
+      unchunkedFiles.length === 0 &&
+      failedCount === 0 &&
+      nextFiles.length > 0;
     const importErrors: string[] = [];
-    if (storedFileCount !== nextFiles.length) {
-      importErrors.push(`Expected ${nextFiles.length} stored files, found ${storedFileCount}`);
+    if (unstoredFiles.length > 0) {
+      importErrors.push(
+        `Missing stored file records for ${unstoredFiles.length} file(s): ${unstoredFiles.slice(0, 10).map((f) => f.path).join(", ")}`
+      );
     }
-    if (storedChunkFileIds.length !== nextFiles.length) {
-      importErrors.push(`Expected ${nextFiles.length} indexed chunked files, found ${storedChunkFileIds.length}`);
+    if (unchunkedFiles.length > 0) {
+      importErrors.push(
+        `Missing indexed vector chunks for ${unchunkedFiles.length} file(s): ${unchunkedFiles.slice(0, 10).map((f) => f.path).join(", ")}`
+      );
+    }
+    if (failedCount > 0) {
+      const failedPaths = rawManifestEntries
+        .filter((entry) => entry.status === "failed")
+        .slice(0, 10)
+        .map((entry) => entry.filePath);
+      importErrors.push(
+        `${failedCount} eligible file(s) failed during import: ${failedPaths.join(", ")}`
+      );
     }
 
     await ImportManifest.findOneAndUpdate(
@@ -354,12 +392,12 @@ export const indexProjectFiles = async (
           ...(options.discovery?.resolvedBranch ? { branch: options.discovery.resolvedBranch } : {}),
           ...(options.discovery?.subdirectory ? { subdirectory: options.discovery.subdirectory } : {}),
           ...(options.discovery?.commitSha ? { commitSha: options.discovery.commitSha } : {}),
-          integrityStatus: integrityVerified ? "verified" : storedFileCount > 0 ? "partial" : "failed",
+          integrityStatus: integrityVerified ? "verified" : verifiedIndexedCount > 0 ? "partial" : "failed",
           counts: {
             totalDiscovered,
             importedCount: nextFiles.length,
             parsedCount: architecture.files.length,
-            indexedCount: nextFiles.length,
+            indexedCount: verifiedIndexedCount,
             excludedCount,
             failedCount
           },

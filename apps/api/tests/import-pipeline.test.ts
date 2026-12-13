@@ -368,6 +368,57 @@ describe("ZIP import, manifest verification, static analysis, and auto-analysis 
     expect(recovered?.failure?.code).toBe("JOB_INTERRUPTED");
   });
 
+  it("refuses to mark a job COMPLETED when eligible files remain failed or unindexed, while handling empty files cleanly", async () => {
+    vi.mocked(embedChunks).mockImplementation(async (chunks) =>
+      chunks.map(() => [0.1, 0.2, 0.3])
+    );
+
+    const user = await User.create({
+      name: "Integrity Gate",
+      email: `gate-${crypto.randomUUID()}@example.com`,
+      passwordHash: "hash"
+    });
+    const project = await Project.create({
+      ownerId: user._id,
+      name: "Empty + Partial Project",
+      indexingStatus: "empty"
+    });
+
+    // 1. Empty file (__init__.py) + real file should still verify integrity and mark COMPLETED
+    const zipWithEmpty = buildZipBuffer([
+      { name: "pkg/__init__.py", data: "" },
+      { name: "pkg/app.py", data: "def handler():\n  return 'ok'\n" }
+    ]);
+    const cleanRes = await startZipImport(String(project._id), String(user._id), zipWithEmpty);
+    await vi.waitFor(async () => {
+      const job = await AnalysisJob.findOne({ jobId: cleanRes.jobId }).lean();
+      expect(job?.status).toBe("COMPLETED");
+    });
+    const verifiedManifest = await ImportManifest.findOne({ projectId: project._id, generation: 1 }).lean();
+    expect(verifiedManifest?.integrityStatus).toBe("verified");
+    expect(verifiedManifest?.counts.indexedCount).toBe(2);
+
+    // 2. If a manifest records failed/unprocessed eligible files, job MUST be PARTIALLY_COMPLETED
+    await ImportManifest.updateOne(
+      { projectId: project._id, generation: 1 },
+      {
+        $set: {
+          integrityStatus: "partial",
+          "counts.failedCount": 1,
+          importErrors: ["1 eligible file(s) failed during import: pkg/broken.py"]
+        }
+      }
+    );
+    const { queueAutoAnalysisJob } = await import("../src/services/project-import.service.js");
+    const gatedJobId = await queueAutoAnalysisJob(String(project._id), String(user._id), "github", 1);
+    await vi.waitFor(async () => {
+      const job = await AnalysisJob.findOne({ jobId: gatedJobId }).lean();
+      expect(job?.status).toBe("PARTIALLY_COMPLETED");
+    });
+    const gatedJob = await AnalysisJob.findOne({ jobId: gatedJobId }).lean();
+    expect(gatedJob?.warnings.join(" ")).toContain("1 eligible file(s) failed during import");
+  });
+
   it("reports real service health states on /api/health", async () => {
     vi.mocked(aiProvider.checkHealth).mockResolvedValue({
       provider: "ollama",

@@ -133,6 +133,9 @@ const runPostIndexAnalysis = async (
     80,
     "Running comprehensive multi-agent AI analysis and report generation",
     {
+      IMPORTING: { status: "completed" },
+      VERIFYING: { status: "completed" },
+      DISCOVERING: { status: "completed" },
       INDEXING: { status: "completed", message: "Vectors, files, and static checks stored" },
       ANALYZING: { status: "running", message: "Running AI specialist agents & report builder" }
     },
@@ -144,19 +147,54 @@ const runPostIndexAnalysis = async (
     message: "Source indexed. Running multi-agent engineering analysis…"
   });
 
+  const manifest = await ImportManifest.findOne({ ownerId, projectId, generation }).lean();
+  const failedCount = manifest?.counts?.failedCount ?? 0;
+  const indexedCount = manifest?.counts?.indexedCount ?? 0;
+  const importedCount = manifest?.counts?.importedCount ?? 0;
+  const manifestWarnings: string[] = [];
+  if (!manifest) {
+    manifestWarnings.push("Import manifest was not found; completeness could not be verified.");
+  } else {
+    if (failedCount > 0) {
+      manifestWarnings.push(`${failedCount} eligible file(s) failed during import.`);
+    }
+    if (indexedCount < importedCount) {
+      manifestWarnings.push(
+        `Only ${indexedCount} of ${importedCount} eligible imported file(s) were indexed.`
+      );
+    }
+    if (manifest.integrityStatus !== "verified") {
+      manifestWarnings.push(`Import manifest integrity status is "${manifest.integrityStatus}".`);
+    }
+    for (const err of manifest.importErrors ?? []) {
+      if (!manifestWarnings.includes(err)) manifestWarnings.push(err);
+    }
+  }
+  const hasUnprocessedFiles =
+    !manifest ||
+    manifest.integrityStatus !== "verified" ||
+    failedCount > 0 ||
+    indexedCount < importedCount ||
+    (manifest.importErrors?.length ?? 0) > 0;
+
   if (env.NODE_ENV === "test" && !options.runAnalysisInTest) {
+    const finalStatus: AnalysisJobStatus = hasUnprocessedFiles ? "PARTIALLY_COMPLETED" : "COMPLETED";
     await updateJobStage(
       jobId,
-      "COMPLETED",
+      finalStatus,
       100,
-      "Import, verification, architecture discovery, and static analysis complete",
+      hasUnprocessedFiles
+        ? "Analysis finished partially because some eligible files remained unprocessed"
+        : "Import, verification, architecture discovery, and static analysis complete",
       { ANALYZING: { status: "completed", message: "Static & structural analysis complete" } },
-      { generation }
+      { generation, ...(manifestWarnings.length > 0 ? { warnings: manifestWarnings } : {}) }
     );
     publishStatus(projectId, "ready", {
-      jobStatus: "COMPLETED",
+      jobStatus: finalStatus,
       progressPercent: 100,
-      message: "Project import and analysis complete"
+      message: hasUnprocessedFiles
+        ? manifestWarnings[0] ?? "Some eligible files remained unprocessed."
+        : "Project import and analysis complete"
     });
     return;
   }
@@ -181,20 +219,26 @@ const runPostIndexAnalysis = async (
       reportType: "project_health"
     }).catch(() => null);
 
-    const hasFailures = result.failures.length > 0 || result.status === "partial" || result.status === "failed";
-    const finalJobStatus: AnalysisJobStatus = hasFailures ? "PARTIALLY_COMPLETED" : "COMPLETED";
-    const warnings = result.failures.map((f) => `${f.agent}: ${f.message}`);
+    const hasAiFailures = result.failures.length > 0 || result.status === "partial" || result.status === "failed";
+    const isIncomplete = hasAiFailures || hasUnprocessedFiles;
+    const finalJobStatus: AnalysisJobStatus = isIncomplete ? "PARTIALLY_COMPLETED" : "COMPLETED";
+    const warnings = [
+      ...manifestWarnings,
+      ...result.failures.map((f) => `${f.agent}: ${f.message}`)
+    ];
 
     await updateJobStage(
       jobId,
       finalJobStatus,
       100,
-      hasFailures
-        ? "Analysis completed with partial AI coverage (deterministic findings preserved)"
+      isIncomplete
+        ? hasUnprocessedFiles
+          ? "Analysis finished partially: some eligible source files failed or remained unprocessed"
+          : "Analysis completed with partial AI coverage (deterministic findings preserved)"
         : "Full import and AI engineering analysis complete",
       {
         ANALYZING: {
-          status: hasFailures ? "completed" : "completed",
+          status: "completed",
           message: `${result.issues.length} AI finding(s) verified across ${result.selectedAgents.length} specialist(s)`
         }
       },
@@ -210,13 +254,16 @@ const runPostIndexAnalysis = async (
       progressPercent: 100,
       analysisRunId: result.runId,
       reportId: report?.reportId,
-      message: hasFailures
-        ? "Project indexed and partially analyzed. Check warnings or retry AI analysis."
+      message: isIncomplete
+        ? warnings[0] ?? "Project indexed and partially analyzed. Check warnings or retry AI analysis."
         : `Analysis complete (${result.issues.length} AI findings verified).`
     });
   } catch (error) {
-    if (signal.aborted) {
-      throw new AppError(409, "Repository import and analysis was cancelled", "IMPORT_CANCELLED");
+    if (signal.aborted && !error?.toString().includes("exceeded its time limit")) {
+      // If parent controller aborted (user cancellation)
+      if (!(error instanceof AppError && error.code === "ANALYSIS_CANCELLED_OR_TIMED_OUT")) {
+        throw new AppError(409, "Repository import and analysis was cancelled", "IMPORT_CANCELLED");
+      }
     }
     const warning = error instanceof AppError
       ? error.message
@@ -228,6 +275,7 @@ const runPostIndexAnalysis = async (
     const fallbackReport = await generateEngineeringReport(projectId, ownerId, {
       reportType: "project_health"
     }).catch(() => null);
+    const warnings = [...manifestWarnings, warning];
     await updateJobStage(
       jobId,
       "PARTIALLY_COMPLETED",
@@ -236,7 +284,7 @@ const runPostIndexAnalysis = async (
       { ANALYZING: { status: "failed", message: warning } },
       {
         generation,
-        warnings: [warning],
+        warnings,
         ...(fallbackReport ? { reportId: fallbackReport.reportId } : {})
       }
     );
@@ -325,8 +373,21 @@ export const startRepositoryImport = async (
             stage === "discovering"
               ? { IMPORTING: { status: "completed" }, VERIFYING: { status: "completed" }, DISCOVERING: { status: "running" } }
               : stage === "indexing"
-                ? { DISCOVERING: { status: "completed" }, INDEXING: { status: "running" } }
-                : { IMPORTING: { status: "running" } }
+                ? {
+                  IMPORTING: { status: "completed" },
+                  VERIFYING: { status: "completed" },
+                  DISCOVERING: { status: "completed" },
+                  INDEXING: { status: "running" }
+                }
+                : stage === "analyzing"
+                  ? {
+                    IMPORTING: { status: "completed" },
+                    VERIFYING: { status: "completed" },
+                    DISCOVERING: { status: "completed" },
+                    INDEXING: { status: "completed" },
+                    ANALYZING: { status: "running" }
+                  }
+                  : { IMPORTING: { status: "running" } }
           );
         })
         .catch(() => undefined);
@@ -467,6 +528,18 @@ export const startZipImport = async (
 
   const runZipPipeline = async () => {
     try {
+      await updateJobStage(
+        jobId,
+        "INDEXING",
+        60,
+        `Indexing ${discovery.files.length} extracted source files`,
+        {
+          IMPORTING: { status: "completed" },
+          VERIFYING: { status: "completed" },
+          DISCOVERING: { status: "completed" },
+          INDEXING: { status: "running" }
+        }
+      );
       await Project.updateOne(
         { _id: projectId, ownerId, indexingStatus: { $in: inFlightStatuses } },
         { $set: { indexingStatus: "indexing" } }

@@ -199,7 +199,7 @@ export const runSpecialistAgent = async (
   };
   const model = aiProvider.createChatModel(signal);
 
-  for (let round = 0; round < 3; round += 1) {
+  for (let round = 0; round < 2; round += 1) {
     if (signal.aborted) throw new AppError(499, "Analysis cancelled", "REQUEST_CANCELLED");
     const turnModel = model.withStructuredOutput(specialistTurnSchema);
     const turn = specialistTurnSchema.parse(await invokeWithRetry(() => turnModel.invoke([
@@ -235,7 +235,7 @@ export const runSpecialistAgent = async (
         });
       }
     }
-    if (round === 2) {
+    if (round === 1) {
       const finalModel = model.withStructuredOutput(specialistFinalSchema);
       const final = specialistFinalSchema.parse(await invokeWithRetry(() => finalModel.invoke([
         new SystemMessage(specialistSystemPrompt(definition)),

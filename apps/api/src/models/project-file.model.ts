@@ -7,7 +7,7 @@ const projectFileSchema = new Schema(
     generation: { type: Number, required: true },
     fileId: { type: String, required: true },
     filePath: { type: String, required: true },
-    content: { type: String, required: true },
+    content: { type: String, default: "" },
     language: { type: String, required: true },
     category: { type: String, required: true },
     lineCount: { type: Number, required: true },

@@ -1,10 +1,10 @@
 import { AppError } from "./app-error.js";
 
 const supportedExtensions = new Set([
-  ".astro", ".c", ".cc", ".cjs", ".cpp", ".cs", ".css", ".go", ".gql", ".gradle",
+  ".astro", ".bat", ".c", ".cc", ".cjs", ".cmd", ".cpp", ".cs", ".css", ".go", ".gql", ".gradle",
   ".graphql", ".h", ".hcl", ".hpp", ".html", ".ini", ".java", ".js", ".json",
   ".jsx", ".kt", ".kts", ".md", ".mdx", ".mjs", ".php", ".prisma", ".properties",
-  ".proto", ".py", ".rb", ".rs", ".rst", ".scss", ".sh", ".sql", ".svelte",
+  ".proto", ".ps1", ".py", ".rb", ".rs", ".rst", ".scss", ".sh", ".sql", ".svelte",
   ".swift", ".tf", ".toml", ".ts", ".tsx", ".txt", ".vue", ".xml", ".yaml", ".yml"
 ]);
 

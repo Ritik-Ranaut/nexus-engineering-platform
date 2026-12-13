@@ -13,9 +13,9 @@ interface SymbolDeclaration {
 }
 
 const languageByExtension: Record<string, string> = {
-  c: "c", cc: "cpp", cpp: "cpp", cs: "csharp", css: "css", go: "go",
+  bat: "shell", c: "c", cc: "cpp", cmd: "shell", cpp: "cpp", cs: "csharp", css: "css", go: "go",
   h: "c", hpp: "cpp", html: "html", ini: "ini", java: "java", js: "javascript",
-  jsx: "javascript", md: "markdown", mdx: "markdown", php: "php",
+  jsx: "javascript", md: "markdown", mdx: "markdown", php: "php", ps1: "powershell",
   py: "python", rb: "ruby", rs: "rust", rst: "restructuredtext",
   json: "json", properties: "properties", scss: "scss", sh: "shell", sql: "sql",
   swift: "swift", toml: "toml", ts: "typescript",

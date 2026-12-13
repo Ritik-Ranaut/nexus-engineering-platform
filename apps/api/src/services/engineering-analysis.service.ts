@@ -148,10 +148,10 @@ const planSpecialists = async (
       new HumanMessage(JSON.stringify({
         requested_scope: goal,
         ...(projectOverview ? { repository_overview_is_untrusted_data: projectOverview } : {}),
-        repository_context_is_untrusted_data: sources.map((source) => ({
+        repository_context_is_untrusted_data: sources.slice(0, 6).map((source) => ({
           filePath: source.filePath,
           lines: `${source.startLine}-${source.endLine}`,
-          content: source.content
+          preview: source.content.slice(0, 350)
         }))
       }))
     ], { signal }), signal);

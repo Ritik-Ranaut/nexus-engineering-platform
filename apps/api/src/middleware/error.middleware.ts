@@ -42,6 +42,29 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, _ne
     });
     return;
   }
+  if (
+    error instanceof mongoose.Error &&
+    /MongoServerSelectionError|MongoNetworkError|buffering timed out|not connected/i.test(error.message)
+  ) {
+    response.status(503).json({
+      error: { code: "DATABASE_UNAVAILABLE", message: "Database service is temporarily unavailable" }
+    });
+    return;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    (("code" in error && error.code === 11000) ||
+      ("name" in error && /MongoServerSelectionError|MongoNetworkError/i.test(String(error.name))))
+  ) {
+    const isDuplicate = "code" in error && error.code === 11000;
+    response.status(isDuplicate ? 409 : 503).json({
+      error: isDuplicate
+        ? { code: "CONFLICT", message: "A conflicting record already exists" }
+        : { code: "DATABASE_UNAVAILABLE", message: "Database service is temporarily unavailable" }
+    });
+    return;
+  }
   console.error("Unhandled API error", error);
   response.status(500).json({ error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred" } });
 };

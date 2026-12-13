@@ -561,6 +561,12 @@ export class ApiError extends Error {
   }
 }
 
+let unauthorizedHandler: ((code?: string) => void) | null = null;
+
+export const registerUnauthorizedHandler = (handler: (code?: string) => void) => {
+  unauthorizedHandler = handler;
+};
+
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   let response: Response;
   try {
@@ -577,6 +583,9 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null) as ApiErrorResponse | null;
+    if (response.status === 401 && !path.startsWith("/api/auth/")) {
+      unauthorizedHandler?.(body?.error?.code);
+    }
     throw new ApiError(
       body?.error?.message ?? "The request could not be completed",
       response.status,

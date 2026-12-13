@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useAuthStore } from "../state/auth.store";
@@ -6,24 +6,44 @@ import { useAuthStore } from "../state/auth.store";
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const isRegister = mode === "register";
   const navigate = useNavigate();
-  const { login, register, loading, error: storeError, clearError } = useAuthStore();
+  const {
+    login,
+    register,
+    loading,
+    error: storeError,
+    sessionMessage,
+    clearError,
+    clearSessionMessage
+  } = useAuthStore();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    setFormError(null);
+    if (isRegister) clearSessionMessage();
+  }, [isRegister, clearSessionMessage]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submittingRef.current || loading) return;
+    submittingRef.current = true;
     clearError();
+    clearSessionMessage();
     setFormError(null);
     try {
-      if (isRegister) await register({ name, email, password });
-      else await login({ email, password });
+      const normalizedEmail = email.trim().toLowerCase();
+      if (isRegister) await register({ name: name.trim(), email: normalizedEmail, password });
+      else await login({ email: normalizedEmail, password });
       navigate("/workspace", { replace: true });
     } catch (error) {
       if (error instanceof ApiError && error.details?.length) {
         setFormError(error.details.map((detail) => `${detail.path}: ${detail.message}`).join(" · "));
       }
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -49,6 +69,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           <span>Password</span>
           <input type="password" autoComplete={isRegister ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} minLength={isRegister ? 12 : 1} maxLength={128} required placeholder={isRegister ? "At least 12 characters" : "Enter your password"} />
         </label>
+        {!formError && !storeError && !isRegister && sessionMessage && (
+          <div className="form-notice" role="status">{sessionMessage}</div>
+        )}
         {(formError || storeError) && <div className="form-alert" role="alert">{formError ?? storeError}</div>}
         <button className="primary-button" disabled={loading} type="submit">
           {loading ? <><span className="button-spinner" /> {isRegister ? "Creating account…" : "Signing in…"}</> : <>{isRegister ? "Create account" : "Sign in"} <span aria-hidden="true">→</span></>}

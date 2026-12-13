@@ -1789,6 +1789,47 @@ body {
   flex-shrink: 0;
 }
 
+.form-notice {
+  padding: 12px 14px;
+  border: 1px solid rgba(185, 208, 138, 0.35);
+  border-radius: 6px;
+  background: rgba(185, 208, 138, 0.08);
+  color: #d6e7b0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.auth-error-card {
+  width: min(460px, 92%);
+  padding: 28px;
+  border: 1px solid #2e343d;
+  border-radius: 10px;
+  background: #14181e;
+  color: #e4e6ea;
+  display: grid;
+  gap: 12px;
+}
+
+.auth-error-card h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.auth-error-card p {
+  margin: 0;
+  color: #a9b0bc;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.auth-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
 .back-link-active {
   color: var(--accent) !important;
   font-weight: 600;

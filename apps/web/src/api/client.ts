@@ -121,6 +121,20 @@ export interface ArchitectureGraphEdge {
   verificationStatus: string;
 }
 
+export interface ArchitectureSummary {
+  detectedStack?: {
+    languages: string[];
+    frameworks: string[];
+    services: string[];
+    workspaces: string[];
+    hasTests: boolean;
+    hasDocs: boolean;
+  };
+  apiEndpoints?: { method: string; path: string; filePath: string; line: number }[];
+  apiCalls?: { path: string; filePath: string; line: number }[];
+  databaseModels?: { name: string; kind: string; filePath: string; line: number }[];
+}
+
 export interface ArchitectureGraph {
   projectId: string;
   generation: number;
@@ -133,6 +147,97 @@ export interface ArchitectureGraph {
   truncated: boolean;
   analysisStatus: "complete" | "partial";
   limitations?: string[];
+  summary?: ArchitectureSummary | null;
+}
+
+export interface ImportManifest {
+  generation: number;
+  sourceType: "github" | "zip" | "folder" | "files";
+  repositoryUrl?: string;
+  branch?: string;
+  subdirectory?: string;
+  commitSha?: string;
+  integrityStatus: "verified" | "partial" | "failed";
+  counts: {
+    totalDiscovered: number;
+    importedCount: number;
+    parsedCount: number;
+    indexedCount: number;
+    excludedCount: number;
+    failedCount: number;
+  };
+  detectedStack: {
+    languages: string[];
+    frameworks: string[];
+    services: string[];
+    workspaces: string[];
+    hasTests: boolean;
+    hasDocs: boolean;
+  };
+  entries: {
+    filePath: string;
+    sizeBytes: number;
+    fileType: string;
+    contentHash?: string;
+    status: "indexed" | "excluded" | "failed";
+    reason?: string;
+  }[];
+  importErrors: string[];
+  createdAt: string;
+}
+
+export type AnalysisJobStatus =
+  | "QUEUED"
+  | "IMPORTING"
+  | "VERIFYING"
+  | "DISCOVERING"
+  | "INDEXING"
+  | "ANALYZING"
+  | "COMPLETED"
+  | "PARTIALLY_COMPLETED"
+  | "FAILED"
+  | "CANCELLED";
+
+export interface AnalysisJob {
+  jobId: string;
+  sourceType: "github" | "zip" | "folder" | "files";
+  generation: number;
+  status: AnalysisJobStatus;
+  currentStage: string;
+  progressPercent: number;
+  stages: {
+    name: string;
+    status: "pending" | "running" | "completed" | "failed" | "skipped";
+    message?: string;
+    updatedAt: string;
+  }[];
+  warnings: string[];
+  failure?: { code?: string; message?: string };
+  analysisRunId?: string;
+  reportId?: string;
+  startedAt?: string;
+  completedAt?: string;
+  createdAt: string;
+}
+
+export interface SystemHealth {
+  status: "ok" | "degraded" | "unavailable";
+  mongodb: boolean;
+  services: {
+    api: { status: string };
+    mongodb: { status: string };
+    ollama: {
+      status: "healthy" | "degraded" | "unavailable";
+      connected: boolean;
+      chatModelAvailable: boolean;
+      embeddingModelAvailable: boolean;
+      chatModel: string;
+      embeddingModel: string;
+    };
+    git: { status: string; available: boolean };
+    githubToken: { status: string; configured: boolean };
+    vectorSearch: { status: string; mode: string };
+  };
 }
 
 export type EngineeringAgent =
@@ -525,22 +630,69 @@ export const projectApi = {
     });
     return result.data.project;
   },
-  async index(projectId: string, files: { path: string; content: string }[]) {
+  async index(
+    projectId: string,
+    files: { path: string; content: string }[],
+    options: { autoAnalyze?: boolean; sourceType?: "folder" | "files" } = {}
+  ) {
     return request<ApiResponse<{
       filesIndexed: number;
       chunksIndexed: number;
       architectureNodes: number;
       architectureRelationships: number;
+      jobId?: string;
     }>>(
       `/api/projects/${encodeURIComponent(projectId)}/index`,
-      { method: "POST", body: JSON.stringify({ files }) }
+      { method: "POST", body: JSON.stringify({ files, ...options }) }
     );
   },
   async importRepository(projectId: string) {
-    return request<ApiResponse<{ status: "indexing" }>>(
+    return request<ApiResponse<{ status: "indexing"; jobId?: string }>>(
       `/api/projects/${encodeURIComponent(projectId)}/import`,
       { method: "POST" }
     );
+  },
+  async importZip(projectId: string, file: File) {
+    const buffer = await file.arrayBuffer();
+    let response: Response;
+    try {
+      response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/import/zip`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/zip" },
+        body: buffer
+      });
+    } catch {
+      throw new ApiError("Unable to upload ZIP archive to NEXUS.", 0);
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as ApiErrorResponse | null;
+      throw new ApiError(
+        body?.error?.message ?? "ZIP archive upload failed",
+        response.status,
+        body?.error?.code,
+        body?.error?.details
+      );
+    }
+    return response.json() as Promise<ApiResponse<{
+      status: "indexing";
+      jobId: string;
+      filesDiscovered: number;
+      filesEligible: number;
+    }>>;
+  },
+  async manifest(projectId: string): Promise<{ manifest: ImportManifest | null; job: AnalysisJob | null }> {
+    const result = await request<ApiResponse<{ manifest: ImportManifest | null; job: AnalysisJob | null }>>(
+      `/api/projects/${encodeURIComponent(projectId)}/manifest`
+    );
+    return result.data;
+  },
+  async retryJob(projectId: string): Promise<{ mode: "import" | "analysis"; jobId: string }> {
+    const result = await request<ApiResponse<{ mode: "import" | "analysis"; jobId: string }>>(
+      `/api/projects/${encodeURIComponent(projectId)}/jobs/retry`,
+      { method: "POST" }
+    );
+    return result.data;
   },
   async cancelImport(projectId: string) {
     return request<ApiResponse<{ project: Pick<Project, "id" | "indexingStatus" | "indexingError"> }>>(
@@ -912,6 +1064,19 @@ export const aiApi = {
       throw new ApiError("AI service status could not be read", response.status);
     }
     return body.data;
+  },
+  async systemHealth(): Promise<SystemHealth> {
+    let response: Response;
+    try {
+      response = await fetch("/api/health", { credentials: "include" });
+    } catch {
+      throw new ApiError("Unable to reach the NEXUS API", 0);
+    }
+    const body = await response.json().catch(() => null) as SystemHealth | null;
+    if (!body?.services) {
+      throw new ApiError("Service health could not be read", response.status);
+    }
+    return body;
   }
 };
 

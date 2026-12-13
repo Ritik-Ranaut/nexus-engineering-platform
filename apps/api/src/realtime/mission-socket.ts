@@ -31,6 +31,10 @@ let missionIo: Server | undefined;
 export interface ProjectImportProgressEvent {
   projectId: string;
   status: "pending" | "validating" | "discovering" | "cloning" | "indexing" | "analyzing" | "ready" | "failed" | "cancelled";
+  jobStatus?: string;
+  progressPercent?: number;
+  analysisRunId?: string;
+  reportId?: string;
   message: string;
   error?: string;
   createdAt: string;

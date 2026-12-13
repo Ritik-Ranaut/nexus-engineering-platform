@@ -1858,3 +1858,123 @@ body {
     margin-left: 8px;
   }
 }
+
+/* Import Mode Tabs, Manifest Integrity Box & Architecture Stack Summary */
+.import-mode-tabs {
+  display: inline-flex;
+  gap: 6px;
+  margin-top: 18px;
+  padding: 4px;
+  border: 1px solid #2b3038;
+  border-radius: 8px;
+  background: #111419;
+}
+
+.import-mode-tab {
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8b93a0;
+  font: 600 11px "DM Mono", monospace;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.import-mode-tab:hover {
+  color: #e2e6ec;
+}
+
+.import-mode-tab.active {
+  background: rgba(185, 208, 138, 0.16);
+  color: #d6ecaa;
+  box-shadow: inset 0 0 0 1px rgba(185, 208, 138, 0.35);
+}
+
+.project-card-warning {
+  padding: 10px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 8px;
+  background: rgba(251, 191, 36, 0.09);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.manifest-summary-box {
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  background: rgba(11, 14, 19, 0.72);
+}
+
+.manifest-summary-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  color: #8b94a3;
+  font: 10px "DM Mono", monospace;
+}
+
+.manifest-integrity {
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.manifest-integrity.integrity-verified {
+  background: rgba(52, 211, 153, 0.12);
+  color: #6ee7b7;
+}
+
+.manifest-integrity.integrity-partial,
+.manifest-integrity.integrity-failed {
+  background: rgba(251, 191, 36, 0.12);
+  color: #fcd34d;
+}
+
+.manifest-counts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: #9ba3b0;
+  font: 11px "DM Mono", monospace;
+}
+
+.manifest-counts-row strong {
+  color: #f1f5f9;
+}
+
+.architecture-stack-panel {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #2b3035;
+  border-radius: 6px;
+  background: #14181d;
+}
+
+.stack-panel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.stack-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.stack-muted,
+.stack-signals-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  color: #9aa3af;
+  font: 11px "DM Mono", monospace;
+}

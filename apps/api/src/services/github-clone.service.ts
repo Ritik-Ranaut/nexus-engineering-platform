@@ -6,9 +6,11 @@ import path from "node:path";
 import { env } from "../config/env.js";
 import { AppError } from "../utils/app-error.js";
 import {
+  classifyExclusionReason,
   decodeRepositoryFileContent,
-  isIndexableRepositoryPath,
   normalizeRepositoryPath,
+  type DiscoveredRepositoryEntry,
+  type RepositoryDiscoveryResult,
   type RepositoryFileInput
 } from "../utils/repository-input.js";
 
@@ -156,7 +158,7 @@ export const listRemoteHeads = async (
   signal?: AbortSignal
 ): Promise<{ defaultBranch?: string; branches: string[] }> => {
   const { stdout } = await runGit(
-    [...gitSafetyPrefix, "ls-remote", "--symref", "--", cloneUrl, "HEAD", "refs/heads/*"],
+    [...gitSafetyPrefix, "ls-remote", "--symref", "--", cloneUrl, "HEAD", "refs/heads/*", "refs/tags/*"],
     { signal, timeout: 30_000 }
   );
   const branches: string[] = [];
@@ -167,10 +169,10 @@ export const listRemoteHeads = async (
       defaultBranch = symref[1].trim();
       continue;
     }
-    const head = line.match(/^[a-f0-9]+\s+refs\/heads\/(.+)$/i);
+    const head = line.match(/^[a-f0-9]+\s+refs\/(?:heads|tags)\/(.+)$/i);
     if (head?.[1]) {
-      const branchName = head[1].trim();
-      if (!branches.includes(branchName)) {
+      const branchName = head[1].trim().replace(/\^\{\}$/, "");
+      if (branchName && !branches.includes(branchName)) {
         branches.push(branchName);
       }
     }
@@ -211,10 +213,10 @@ const assertInsideBase = async (baseDir: string, targetDir: string) => {
   }
 };
 
-export const readIndexableFilesFromDirectory = async (
+export const readIndexableFilesWithManifestFromDirectory = async (
   rootDir: string,
   subdirectory?: string
-): Promise<RepositoryFileInput[]> => {
+): Promise<RepositoryDiscoveryResult> => {
   const root = await realpath(rootDir);
   const scopedRoot = subdirectory
     ? await realpath(path.join(root, ...subdirectory.split("/")))
@@ -225,6 +227,8 @@ export const readIndexableFilesFromDirectory = async (
   }
 
   const files: RepositoryFileInput[] = [];
+  const manifestEntries: DiscoveredRepositoryEntry[] = [];
+  let totalDiscovered = 0;
   let totalBytes = 0;
 
   const walk = async (directory: string, relativeDir: string): Promise<void> => {
@@ -239,20 +243,42 @@ export const readIndexableFilesFromDirectory = async (
         continue;
       }
       if (!entry.isFile()) continue;
+      totalDiscovered += 1;
       let normalized: string;
       try {
         normalized = normalizeRepositoryPath(relativePath);
       } catch {
+        manifestEntries.push({
+          filePath: relativePath,
+          sizeBytes: 0,
+          status: "failed",
+          reason: "Invalid repository path"
+        });
         continue;
       }
-      if (!isIndexableRepositoryPath(normalized)) continue;
       const fileStat = await stat(fullPath);
+      const exclusionReason = classifyExclusionReason(normalized);
+      if (exclusionReason) {
+        manifestEntries.push({
+          filePath: normalized,
+          sizeBytes: fileStat.size,
+          status: "excluded",
+          reason: exclusionReason
+        });
+        continue;
+      }
       if (fileStat.size > maximumFileBytes) {
         throw new AppError(413, `Source file ${normalized} exceeds the 1 MB per-file import limit`, "GITHUB_IMPORT_FILE_TOO_LARGE");
       }
       const bytes = await readFile(fullPath);
       const content = decodeRepositoryFileContent(bytes);
       if (content === null) {
+        manifestEntries.push({
+          filePath: normalized,
+          sizeBytes: fileStat.size,
+          status: "excluded",
+          reason: "Binary or non-text content"
+        });
         continue;
       }
       totalBytes += fileStat.size;
@@ -263,6 +289,11 @@ export const readIndexableFilesFromDirectory = async (
         throw new AppError(413, `The repository contains more than ${maximumFiles} indexable files`, "GITHUB_IMPORT_FILE_LIMIT");
       }
       files.push({ path: normalized, content });
+      manifestEntries.push({
+        filePath: normalized,
+        sizeBytes: fileStat.size,
+        status: "indexed"
+      });
     }
   };
 
@@ -281,12 +312,23 @@ export const readIndexableFilesFromDirectory = async (
   if (files.length === 0) {
     throw new AppError(400, "No supported source or documentation files were found in this repository", "NO_INDEXABLE_FILES");
   }
-  return files;
+  return {
+    files,
+    manifestEntries,
+    totalDiscovered,
+    subdirectory
+  };
 };
 
-export const clonePublicGitHubRepositoryFiles = async (
+export const readIndexableFilesFromDirectory = async (
+  rootDir: string,
+  subdirectory?: string
+): Promise<RepositoryFileInput[]> =>
+  (await readIndexableFilesWithManifestFromDirectory(rootDir, subdirectory)).files;
+
+export const clonePublicGitHubRepositoryWithManifest = async (
   request: GitHubCloneRequest
-): Promise<RepositoryFileInput[]> => {
+): Promise<RepositoryDiscoveryResult> => {
   request.onProgress?.("validating");
   throwIfAborted(request.signal);
   const { defaultBranch, branches } = await listRemoteHeads(request.cloneUrl, request.signal);
@@ -315,8 +357,19 @@ export const clonePublicGitHubRepositoryFiles = async (
       { signal: request.signal, timeout: gitCloneTimeoutMs }
     );
     await assertInsideBase(tmpdir(), checkoutDir);
+    const revResult = await runGit(["-C", checkoutDir, "rev-parse", "HEAD"], {
+      signal: request.signal,
+      timeout: gitProbeTimeoutMs
+    }).catch(() => ({ stdout: "" }));
+    const commitSha = revResult.stdout.trim() || undefined;
     request.onProgress?.("discovering");
-    return await readIndexableFilesFromDirectory(checkoutDir, subdirectory);
+    const discovery = await readIndexableFilesWithManifestFromDirectory(checkoutDir, subdirectory);
+    return {
+      ...discovery,
+      resolvedBranch: resolved.branch,
+      subdirectory,
+      commitSha
+    };
   } finally {
     await rm(workspaceRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch((error: unknown) => {
       console.error("Could not remove GitHub import workspace", {
@@ -325,3 +378,8 @@ export const clonePublicGitHubRepositoryFiles = async (
     });
   }
 };
+
+export const clonePublicGitHubRepositoryFiles = async (
+  request: GitHubCloneRequest
+): Promise<RepositoryFileInput[]> =>
+  (await clonePublicGitHubRepositoryWithManifest(request)).files;

@@ -1,14 +1,17 @@
+import { isIP } from "node:net";
 import { z } from "zod";
 import { env } from "../config/env.js";
 import { AppError } from "../utils/app-error.js";
 import {
+  classifyExclusionReason,
   decodeRepositoryFileContent,
-  isIndexableRepositoryPath,
   normalizeRepositoryPath,
+  type DiscoveredRepositoryEntry,
+  type RepositoryDiscoveryResult,
   type RepositoryFileInput
 } from "../utils/repository-input.js";
 import {
-  clonePublicGitHubRepositoryFiles,
+  clonePublicGitHubRepositoryWithManifest,
   isGitAvailable
 } from "./github-clone.service.js";
 
@@ -146,9 +149,11 @@ const githubHeaders = (): Record<string, string> => {
 };
 
 const assertSafeGitHubUrl = (url: URL) => {
+  const host = url.hostname.toLowerCase();
   if (
     url.protocol !== "https:" ||
-    !allowedGitHubHosts.has(url.hostname.toLowerCase()) ||
+    isIP(host) !== 0 ||
+    !allowedGitHubHosts.has(host) ||
     url.username ||
     url.password ||
     (url.port && url.port !== "443")
@@ -300,6 +305,18 @@ const downloadFile = async (
   return { path: filePath, content };
 };
 
+const tagRefSchema = z.object({
+  object: z.object({
+    sha: z.string().regex(/^[a-f0-9]{40}$/i),
+    type: z.string()
+  })
+});
+
+const gitCommitSchema = z.object({
+  sha: z.string().regex(/^[a-f0-9]{40}$/i),
+  tree: z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/i) })
+});
+
 const resolveBranchViaApi = async (
   owner: string,
   repository: string,
@@ -316,19 +333,50 @@ const resolveBranchViaApi = async (
       "https://api.github.com"
     );
     const response = await githubGet(branchUrl, "loading the repository branch", signal, { allowNotFound: true });
-    if (response.status === 404) continue;
-    const branchDetails = await readJson(response, branchSchema, 1_000_000, "branch details");
-    const subdirectory = segments.slice(length).join("/") || undefined;
-    return { branch: candidate, subdirectory, branchDetails };
+    if (response.status !== 404) {
+      const branchDetails = await readJson(response, branchSchema, 1_000_000, "branch details");
+      const subdirectory = segments.slice(length).join("/") || undefined;
+      return { branch: candidate, subdirectory, branchDetails };
+    }
+    const tagUrl = new URL(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/git/ref/tags/${encodeURIComponent(candidate)}`,
+      "https://api.github.com"
+    );
+    const tagResponse = await githubGet(tagUrl, "loading the repository tag", signal, { allowNotFound: true });
+    if (tagResponse.status !== 404) {
+      const tagRef = await readJson(tagResponse, tagRefSchema, 1_000_000, "tag details");
+      let commitSha = tagRef.object.sha;
+      if (tagRef.object.type === "tag") {
+        const tagObjRes = await githubGet(
+          new URL(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/git/tags/${commitSha}`, "https://api.github.com"),
+          "loading annotated tag",
+          signal
+        );
+        const tagObj = await readJson(tagObjRes, tagRefSchema, 1_000_000, "annotated tag");
+        commitSha = tagObj.object.sha;
+      }
+      const commitRes = await githubGet(
+        new URL(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/git/commits/${commitSha}`, "https://api.github.com"),
+        "loading tag commit",
+        signal
+      );
+      const commit = await readJson(commitRes, gitCommitSchema, 1_000_000, "tag commit");
+      const subdirectory = segments.slice(length).join("/") || undefined;
+      return {
+        branch: candidate,
+        subdirectory,
+        branchDetails: { commit: { sha: commit.sha, commit: { tree: commit.tree } } }
+      };
+    }
   }
   throw new AppError(404, "The requested GitHub branch was not found", "GITHUB_BRANCH_NOT_FOUND");
 };
 
-export const fetchGitHubRepositoryFilesViaApi = async (
+export const fetchGitHubRepositoryWithManifestViaApi = async (
   repositoryUrl: string,
   onProgress?: (stage: "validating" | "discovering" | "indexing") => void,
   signal?: AbortSignal
-): Promise<RepositoryFileInput[]> => {
+): Promise<RepositoryDiscoveryResult> => {
   onProgress?.("validating");
   const parsedRepository = parsePublicGitHubRepositoryUrl(repositoryUrl);
   let { owner, repository } = parsedRepository;
@@ -383,14 +431,29 @@ export const fetchGitHubRepositoryFilesViaApi = async (
     throw new AppError(413, "GitHub truncated this repository's file tree, so it cannot be imported completely.", "GITHUB_TREE_TRUNCATED");
   }
 
-  const sourceFiles = tree.tree
+  const manifestEntries: DiscoveredRepositoryEntry[] = [];
+  const allBlobs = tree.tree
     .filter((entry) => entry.type === "blob" && entry.mode !== "120000")
     .map((entry) => ({
       path: normalizeRepositoryPath(entry.path),
       size: entry.size
     }))
-    .filter((entry) => isIndexableRepositoryPath(entry.path))
     .filter((entry) => !resolved.subdirectory || entry.path === resolved.subdirectory || entry.path.startsWith(`${resolved.subdirectory}/`));
+
+  const sourceFiles: { path: string; size: number | undefined }[] = [];
+  for (const entry of allBlobs) {
+    const reason = classifyExclusionReason(entry.path);
+    if (reason) {
+      manifestEntries.push({
+        filePath: entry.path,
+        sizeBytes: entry.size ?? 0,
+        status: "excluded",
+        reason
+      });
+      continue;
+    }
+    sourceFiles.push(entry);
+  }
 
   if (sourceFiles.length === 0) {
     throw new AppError(
@@ -428,31 +491,60 @@ export const fetchGitHubRepositoryFilesViaApi = async (
       throw new AppError(409, "Repository import was cancelled", "IMPORT_CANCELLED");
     }
     const batch = sizedSourceFiles.slice(offset, offset + downloadConcurrency);
-    const downloaded = await Promise.all(batch.map((file) =>
-      downloadFile(owner, repository, branchDetails.commit.sha, file.path, signal)
-    ));
-    for (const file of downloaded) {
-      if (file !== null) files.push(file);
+    const downloaded = await Promise.all(batch.map(async (file) => ({
+      meta: file,
+      result: await downloadFile(owner, repository, branchDetails.commit.sha, file.path, signal)
+    })));
+    for (const { meta, result } of downloaded) {
+      if (result === null) {
+        manifestEntries.push({
+          filePath: meta.path,
+          sizeBytes: meta.size,
+          status: "excluded",
+          reason: "Binary or non-text content"
+        });
+      } else {
+        files.push(result);
+        manifestEntries.push({
+          filePath: meta.path,
+          sizeBytes: meta.size,
+          status: "indexed"
+        });
+      }
     }
   }
   if (files.length === 0) {
     throw new AppError(400, "No supported source or documentation files were found in this repository", "NO_INDEXABLE_FILES");
   }
-  return files;
+  return {
+    files,
+    manifestEntries,
+    totalDiscovered: allBlobs.length,
+    resolvedBranch: resolved.branch,
+    subdirectory: resolved.subdirectory,
+    commitSha: branchDetails.commit.sha
+  };
 };
 
-export const fetchPublicGitHubRepositoryFiles = async (
+export const fetchGitHubRepositoryFilesViaApi = async (
+  repositoryUrl: string,
+  onProgress?: (stage: "validating" | "discovering" | "indexing") => void,
+  signal?: AbortSignal
+): Promise<RepositoryFileInput[]> =>
+  (await fetchGitHubRepositoryWithManifestViaApi(repositoryUrl, onProgress, signal)).files;
+
+export const fetchPublicGitHubRepositoryWithManifest = async (
   repositoryUrl: string,
   onProgress?: (stage: "validating" | "cloning" | "discovering" | "indexing") => void,
   signal?: AbortSignal
-): Promise<RepositoryFileInput[]> => {
+): Promise<RepositoryDiscoveryResult> => {
   parsePublicGitHubRepositoryUrl(repositoryUrl);
   const strategy = env.GITHUB_IMPORT_STRATEGY;
   const useGit = strategy === "git" || strategy === "git_then_api";
   if (useGit && await isGitAvailable()) {
     const parsed = parsePublicGitHubRepositoryUrl(repositoryUrl);
     try {
-      return await clonePublicGitHubRepositoryFiles({
+      return await clonePublicGitHubRepositoryWithManifest({
         owner: parsed.owner,
         repository: parsed.repository,
         cloneUrl: parsed.cloneUrl,
@@ -477,5 +569,20 @@ export const fetchPublicGitHubRepositoryFiles = async (
   } else if (strategy === "git") {
     throw new AppError(503, "Git is not installed on the NEXUS API host", "GIT_NOT_INSTALLED");
   }
-  return fetchGitHubRepositoryFilesViaApi(repositoryUrl, onProgress, signal);
+  return fetchGitHubRepositoryWithManifestViaApi(repositoryUrl, onProgress, signal);
+};
+
+const discoveryMetadataByFiles = new WeakMap<RepositoryFileInput[], RepositoryDiscoveryResult>();
+
+export const getDiscoveryForFiles = (files: RepositoryFileInput[]): RepositoryDiscoveryResult | undefined =>
+  discoveryMetadataByFiles.get(files);
+
+export const fetchPublicGitHubRepositoryFiles = async (
+  repositoryUrl: string,
+  onProgress?: (stage: "validating" | "cloning" | "discovering" | "indexing") => void,
+  signal?: AbortSignal
+): Promise<RepositoryFileInput[]> => {
+  const result = await fetchPublicGitHubRepositoryWithManifest(repositoryUrl, onProgress, signal);
+  discoveryMetadataByFiles.set(result.files, result);
+  return result.files;
 };

@@ -2,7 +2,10 @@ import type { RequestHandler } from "express";
 import { AnalysisRun } from "../models/analysis-run.model.js";
 import { EngineeringIssue } from "../models/engineering-issue.model.js";
 import { getOwnedProject } from "../services/project.service.js";
-import { runEngineeringAnalysis } from "../services/engineering-analysis.service.js";
+import {
+  persistEngineeringAnalysisResult,
+  runEngineeringAnalysis
+} from "../services/engineering-analysis.service.js";
 import { runAnalysisSchema, updateIssueSchema } from "../validators/analysis.validators.js";
 import { AppError } from "../utils/app-error.js";
 import { asyncHandler } from "../utils/async-handler.js";
@@ -35,28 +38,12 @@ export const runAnalysis: RequestHandler = asyncHandler(async (request, response
     goal,
     signal: controller.signal
   });
-  await AnalysisRun.create({
-    runId: result.runId,
+  await persistEngineeringAnalysisResult({
     ownerId: request.user!.id,
     projectId: project._id,
     goal,
-    status: result.status,
-    selectedAgents: result.selectedAgents,
-    summaries: result.summaries,
-    activities: result.activities,
-    failures: result.failures,
-    report: result.report,
-    issueCount: result.issues.length,
-    durationMs: result.durationMs,
-    model: result.model
+    result
   });
-  if (result.issues.length > 0) {
-    await EngineeringIssue.insertMany(result.issues.map((issue) => ({
-      ...issue,
-      ownerId: request.user!.id,
-      projectId: project._id
-    })));
-  }
   response.status(201).json({
     data: {
       run: {

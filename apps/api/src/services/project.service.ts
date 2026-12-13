@@ -1,17 +1,24 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import path from "node:path";
 import { Project } from "../models/project.model.js";
 import { CodeChunk } from "../models/code-chunk.model.js";
 import { ProjectFile } from "../models/project-file.model.js";
 import { ProjectArchitecture } from "../models/project-architecture.model.js";
+import { ImportManifest } from "../models/import-manifest.model.js";
+import { AnalysisJob } from "../models/analysis-job.model.js";
 import { AppError } from "../utils/app-error.js";
 import {
+  classifyExclusionReason,
   normalizeRepositoryPath,
   prepareRepositoryFiles,
+  type RepositoryDiscoveryResult,
   type RepositoryFileInput
 } from "../utils/repository-input.js";
 import { chunkSourceFile } from "./code-chunker.service.js";
 import { embedChunks } from "./embedding.service.js";
 import { analyzeProjectFiles } from "./project-architecture.service.js";
+import { runStaticAnalysis } from "./static-analyzer.service.js";
+import { persistEngineeringAnalysisResult } from "./engineering-analysis.service.js";
 import {
   canonicalGitHubRepositoryUrl,
   parsePublicGitHubRepositoryUrl
@@ -83,6 +90,20 @@ export const recoverInterruptedProjectIndexing = async () => {
     Project.updateMany(
       { indexingStatus: { $in: interruptedStatuses }, activeGeneration: { $gt: 0 } },
       { $set: { indexingStatus: "ready", indexingError: interruptedMessage } }
+    ),
+    AnalysisJob.updateMany(
+      { status: { $in: ["QUEUED", "IMPORTING", "VERIFYING", "DISCOVERING", "INDEXING", "ANALYZING"] } },
+      {
+        $set: {
+          status: "FAILED",
+          currentStage: "Interrupted by API restart",
+          completedAt: new Date(),
+          failure: {
+            code: "JOB_INTERRUPTED",
+            message: "The API restarted before this import and analysis job completed. Retry the job."
+          }
+        }
+      }
     )
   ]);
 };
@@ -95,6 +116,8 @@ export const indexProjectFiles = async (
     incremental?: boolean;
     deletedPaths?: string[];
     alreadyClaimed?: boolean;
+    sourceType?: "github" | "zip" | "folder" | "files";
+    discovery?: Partial<RepositoryDiscoveryResult>;
     onStatus?: (stage: "indexing" | "analyzing") => void;
     signal?: AbortSignal;
   } = {}
@@ -254,6 +277,145 @@ export const indexProjectFiles = async (
       summary: architecture.summary
     });
 
+    // Verify stored files & chunks match the expected indexed file count and persist the ImportManifest
+    const [storedFileCount, storedChunkFileIds] = await Promise.all([
+      ProjectFile.countDocuments({ ownerId, projectId, generation }),
+      CodeChunk.distinct("fileId", { ownerId, projectId, generation })
+    ]);
+    const fileMap = new Map(nextFiles.map((file, idx) => [
+      file.path,
+      {
+        sizeBytes: architecture.files[idx]?.sizeBytes ?? Buffer.byteLength(file.content, "utf8"),
+        fileType: architecture.files[idx]?.language ?? "text",
+        contentHash: file.contentHash
+      }
+    ]));
+
+    const discoveredEntries = options.discovery?.manifestEntries;
+    const manifestEntries = discoveredEntries && discoveredEntries.length > 0
+      ? discoveredEntries.slice(0, 1_500).map((entry) => {
+        const stored = fileMap.get(entry.filePath);
+        return {
+          filePath: entry.filePath,
+          sizeBytes: stored?.sizeBytes ?? entry.sizeBytes,
+          fileType: stored?.fileType ?? (path.posix.extname(entry.filePath).slice(1) || "unknown"),
+          ...(stored?.contentHash ? { contentHash: stored.contentHash } : {}),
+          status: entry.status,
+          ...(entry.reason ? { reason: entry.reason } : {})
+        };
+      })
+      : [
+        ...inputFiles.flatMap((raw) => {
+          try {
+            const norm = normalizeRepositoryPath(raw.path);
+            const reason = classifyExclusionReason(norm);
+            if (!reason) return [];
+            return [{
+              filePath: norm,
+              sizeBytes: Buffer.byteLength(raw.content, "utf8"),
+              fileType: path.posix.extname(norm).slice(1) || "unknown",
+              status: "excluded" as const,
+              reason
+            }];
+          } catch {
+            return [];
+          }
+        }),
+        ...nextFiles.map((file, idx) => ({
+          filePath: file.path,
+          sizeBytes: architecture.files[idx]?.sizeBytes ?? Buffer.byteLength(file.content, "utf8"),
+          fileType: architecture.files[idx]?.language ?? "text",
+          contentHash: file.contentHash,
+          status: "indexed" as const
+        }))
+      ].slice(0, 1_500);
+
+    const excludedCount = manifestEntries.filter((e) => e.status === "excluded").length;
+    const failedCount = manifestEntries.filter((e) => e.status === "failed").length;
+    const totalDiscovered = Math.max(
+      options.discovery?.totalDiscovered ?? (nextFiles.length + excludedCount + failedCount),
+      nextFiles.length
+    );
+    const integrityVerified = storedFileCount === nextFiles.length && storedChunkFileIds.length === nextFiles.length && failedCount === 0;
+    const importErrors: string[] = [];
+    if (storedFileCount !== nextFiles.length) {
+      importErrors.push(`Expected ${nextFiles.length} stored files, found ${storedFileCount}`);
+    }
+    if (storedChunkFileIds.length !== nextFiles.length) {
+      importErrors.push(`Expected ${nextFiles.length} indexed chunked files, found ${storedChunkFileIds.length}`);
+    }
+
+    await ImportManifest.findOneAndUpdate(
+      { ownerId, projectId, generation },
+      {
+        $set: {
+          sourceType: options.sourceType ?? (project.repositoryUrl ? "github" : "files"),
+          ...(project.repositoryUrl ? { repositoryUrl: project.repositoryUrl } : {}),
+          ...(options.discovery?.resolvedBranch ? { branch: options.discovery.resolvedBranch } : {}),
+          ...(options.discovery?.subdirectory ? { subdirectory: options.discovery.subdirectory } : {}),
+          ...(options.discovery?.commitSha ? { commitSha: options.discovery.commitSha } : {}),
+          integrityStatus: integrityVerified ? "verified" : storedFileCount > 0 ? "partial" : "failed",
+          counts: {
+            totalDiscovered,
+            importedCount: nextFiles.length,
+            parsedCount: architecture.files.length,
+            indexedCount: nextFiles.length,
+            excludedCount,
+            failedCount
+          },
+          detectedStack: {
+            languages: architecture.stack.languages,
+            frameworks: architecture.stack.frameworks,
+            services: architecture.stack.services,
+            workspaces: architecture.stack.workspaces,
+            hasTests: architecture.stack.hasTests,
+            hasDocs: architecture.stack.hasDocs
+          },
+          entries: manifestEntries,
+          importErrors
+        }
+      },
+      { upsert: true }
+    );
+
+    // Deterministic static security, code-quality, testing, and documentation analysis
+    const staticRunId = `static-${randomUUID()}`;
+    const staticIssues = runStaticAnalysis(safeNextFiles, architecture.stack, staticRunId);
+    if (staticIssues.length > 0) {
+      const severityCounts = staticIssues.reduce<Record<string, number>>((acc, issue) => {
+        acc[issue.severity] = (acc[issue.severity] ?? 0) + 1;
+        return acc;
+      }, {});
+      const affectedAgents = [...new Set(staticIssues.map((issue) => issue.agent))];
+      await persistEngineeringAnalysisResult({
+        ownerId,
+        projectId: project._id,
+        goal: "Deterministic static security, quality, testing, and documentation checks",
+        result: {
+          runId: staticRunId,
+          status: "completed",
+          selectedAgents: affectedAgents,
+          issues: staticIssues,
+          failures: [],
+          activities: [{
+            agent: "static_analyzer",
+            status: "completed",
+            summary: `Deterministic static analyzer found ${staticIssues.length} verified issue(s).`
+          }],
+          summaries: {
+            static_analyzer: `${staticIssues.length} deterministic finding(s) verified against indexed source.`
+          },
+          report: {
+            summary: `Deterministic static inspection verified ${staticIssues.length} finding(s) across ${nextFiles.length} indexed files.`,
+            issueCount: staticIssues.length,
+            severityCounts
+          },
+          durationMs: 1,
+          model: "deterministic-static-analyzer"
+        }
+      });
+    }
+
     const activated = await Project.updateOne(
       { _id: projectId, ownerId, generationCounter: generation },
       {
@@ -284,13 +446,17 @@ export const indexProjectFiles = async (
       });
     });
     return {
+      generation,
       filesIndexed: nextFiles.length,
       changedFilesIndexed: changedFiles.length,
       unchangedFilesReused: unchangedFiles.length,
       chunksIndexed: allChunkDocs.length,
       chunksEmbedded: changedChunks.length,
       architectureNodes: architecture.nodes.length,
-      architectureRelationships: architecture.relationships.length
+      architectureRelationships: architecture.relationships.length,
+      integrityVerified,
+      staticIssuesFound: staticIssues.length,
+      detectedStack: architecture.stack
     };
   } catch (error) {
     const cancelled = error instanceof AppError && error.code === "IMPORT_CANCELLED";
@@ -339,7 +505,8 @@ export const deleteProjectVectors = async (projectId: string, ownerId: string) =
   const [chunksDeleted] = await Promise.all([
     CodeChunk.deleteMany({ ownerId, projectId }),
     ProjectFile.deleteMany({ ownerId, projectId }),
-    ProjectArchitecture.deleteMany({ ownerId, projectId })
+    ProjectArchitecture.deleteMany({ ownerId, projectId }),
+    ImportManifest.deleteMany({ ownerId, projectId })
   ]);
   return { vectorsDeleted: chunksDeleted.deletedCount };
 };

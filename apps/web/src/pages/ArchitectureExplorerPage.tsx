@@ -254,9 +254,44 @@ export function ArchitectureExplorerPage() {
           <>
             <div className="architecture-confidence-note">
               <strong>{graph.analysisStatus === "complete" ? "STATIC ANALYSIS" : "PARTIAL ANALYSIS"}</strong>
-              <span>Links represent confirmed import statements or manifest declarations, not inferred call behavior. Package declarations are read from indexed package.json metadata.</span>
+              <span>Links represent confirmed import statements or manifest declarations, not inferred call behavior. Package declarations are read from indexed package.json, requirements.txt, go.mod, and Cargo.toml metadata.</span>
               <span>Generation {graph.generation} · showing {nodes.length} of {graph.totalNodes} nodes</span>
             </div>
+            {graph.summary?.detectedStack && (
+              <section className="architecture-stack-panel" aria-label="Discovered architecture stack">
+                <div className="stack-panel-grid">
+                  <div>
+                    <span className="card-overline">FRAMEWORKS & STACK</span>
+                    <div className="stack-tags">
+                      {(graph.summary.detectedStack.frameworks.length > 0
+                        ? graph.summary.detectedStack.frameworks
+                        : graph.summary.detectedStack.languages
+                      ).map((item) => <span className="lang-tag" key={item}>{item}</span>)}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="card-overline">SERVICES & WORKSPACES</span>
+                    <div className="stack-tags">
+                      {[...graph.summary.detectedStack.services, ...graph.summary.detectedStack.workspaces].length > 0
+                        ? [...graph.summary.detectedStack.services, ...graph.summary.detectedStack.workspaces].map((item) => (
+                          <span className="lang-tag" key={item}>{item}</span>
+                        ))
+                        : <span className="stack-muted">Single-package repository</span>}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="card-overline">API & DATABASE SIGNALS</span>
+                    <div className="stack-signals-meta">
+                      <span>{graph.summary.apiEndpoints?.length ?? 0} endpoints</span>
+                      <span>·</span>
+                      <span>{graph.summary.apiCalls?.length ?? 0} client API calls</span>
+                      <span>·</span>
+                      <span>{graph.summary.databaseModels?.length ?? 0} data models</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
             {graph.limitations?.map((limitation) => (
               <div className="architecture-truncated" key={limitation} role="status">{limitation}</div>
             ))}

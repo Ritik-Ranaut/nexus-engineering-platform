@@ -133,6 +133,160 @@ const extractSymbols = (source: string): string[] => {
   return [...symbols].sort();
 };
 
+export interface DetectedApiEndpoint {
+  method: string;
+  path: string;
+  filePath: string;
+  line: number;
+}
+
+export interface DetectedApiCall {
+  path: string;
+  filePath: string;
+  line: number;
+}
+
+export interface DetectedDatabaseModel {
+  name: string;
+  kind: string;
+  filePath: string;
+  line: number;
+}
+
+export interface DetectedProjectStack {
+  languages: string[];
+  frameworks: string[];
+  services: string[];
+  workspaces: string[];
+  hasTests: boolean;
+  hasDocs: boolean;
+  apiEndpoints: DetectedApiEndpoint[];
+  apiCalls: DetectedApiCall[];
+  databaseModels: DetectedDatabaseModel[];
+}
+
+const frameworkDetectors: Array<[string, RegExp]> = [
+  ["React", /"react"|from\s+["']react["']/],
+  ["Next.js", /"next"|next\.config\./],
+  ["Vite", /"vite"|vite\.config\./],
+  ["Express", /"express"|from\s+["']express["']/],
+  ["Fastify", /"fastify"/],
+  ["NestJS", /"@nestjs\/core"/],
+  ["MongoDB / Mongoose", /"mongoose"|"mongodb"|pymongo|motor/],
+  ["Prisma", /"prisma"|"@prisma\/client"|\.prisma$/],
+  ["PostgreSQL", /"pg"|"postgres"|psycopg|sqlalchemy/],
+  ["Socket.IO", /"socket\.io"|socket\.io-client/],
+  ["LangChain", /"@langchain\/|langchain/],
+  ["LangGraph", /"@langchain\/langgraph"|langgraph/],
+  ["Ollama", /"@langchain\/ollama"|ollama/],
+  ["Tailwind CSS", /"tailwindcss"|tailwind\.config\./],
+  ["FastAPI", /\bfastapi\b/i],
+  ["Flask", /\bflask\b/i],
+  ["Django", /\bdjango\b/i],
+  ["Spring Boot", /spring-boot/i],
+  ["Docker", /(^|\/)dockerfile$/i],
+  ["Vitest", /"vitest"|vitest\.config\./],
+  ["Jest", /"jest"|jest\.config\./],
+  ["Pytest", /\bpytest\b/i]
+];
+
+const detectProjectStack = (
+  files: SafeRepositoryFile[],
+  analyzed: ProjectFileAnalysis[]
+): DetectedProjectStack => {
+  const languages = [...new Set(analyzed.map((file) => file.language).filter((lang) => lang !== "text"))].sort();
+  const frameworks = new Set<string>();
+  const workspaces = new Set<string>();
+  const services = new Set<string>();
+  const apiEndpoints: DetectedApiEndpoint[] = [];
+  const apiCalls: DetectedApiCall[] = [];
+  const databaseModels: DetectedDatabaseModel[] = [];
+
+  for (const file of files) {
+    const lowerPath = file.path.toLowerCase();
+    const parts = file.path.split("/");
+    if (parts.length >= 2 && ["apps", "packages", "services"].includes(parts[0]!.toLowerCase())) {
+      workspaces.add(`${parts[0]}/${parts[1]}`);
+    }
+    if (/(^|\/)(frontend|client|web|ui)(\/|$)/i.test(lowerPath)) services.add("frontend");
+    if (/(^|\/)(backend|server|api)(\/|$)/i.test(lowerPath)) services.add("backend");
+    if (/(^|\/)(ai|ml|agents?|llm|rag)(\/|$)/i.test(lowerPath)) services.add("ai_service");
+    if (/(^|\/)(models?|prisma|migrations?|db|database)(\/|$)/i.test(lowerPath)) services.add("database");
+    if (/(^|\/)(docker|k8s|terraform|infra|\.github)(\/|$)|dockerfile|docker-compose/i.test(lowerPath)) {
+      services.add("infrastructure");
+    }
+
+    for (const [label, pattern] of frameworkDetectors) {
+      if (pattern.test(file.path) || (file.path.endsWith("package.json") || file.path.endsWith("requirements.txt") || file.path.endsWith("pyproject.toml") || file.path.endsWith("pom.xml")) && pattern.test(file.content)) {
+        frameworks.add(label);
+      }
+    }
+    if (/from\s+["']react["']|from\s+["']express["']|@langchain\/langgraph|@langchain\/ollama/.test(file.content)) {
+      for (const [label, pattern] of frameworkDetectors) {
+        if (pattern.test(file.content)) frameworks.add(label);
+      }
+    }
+
+    const lines = file.content.split(/\r?\n/);
+    lines.forEach((line, index) => {
+      const lineNum = index + 1;
+      const expressMatch = line.match(/\b(?:app|router)\.(get|post|put|patch|delete)\s*\(\s*["']([^"']+)["']/i);
+      if (expressMatch?.[1] && expressMatch[2] && apiEndpoints.length < 150) {
+        apiEndpoints.push({
+          method: expressMatch[1].toUpperCase(),
+          path: expressMatch[2],
+          filePath: file.path,
+          line: lineNum
+        });
+      }
+      const pyRouteMatch = line.match(/@(?:app|router|bp)\.(get|post|put|patch|delete|route)\s*\(\s*["']([^"']+)["']/i);
+      if (pyRouteMatch?.[1] && pyRouteMatch[2] && apiEndpoints.length < 150) {
+        apiEndpoints.push({
+          method: pyRouteMatch[1].toUpperCase(),
+          path: pyRouteMatch[2],
+          filePath: file.path,
+          line: lineNum
+        });
+      }
+      const fetchMatch = line.match(/\b(?:fetch|axios\.(?:get|post|put|patch|delete))\s*\(\s*[`"'](\/api\/[^`"'\s$]+|`[^`]+`)/);
+      if (fetchMatch?.[1] && apiCalls.length < 150) {
+        apiCalls.push({
+          path: fetchMatch[1].replace(/^`|`$/g, ""),
+          filePath: file.path,
+          line: lineNum
+        });
+      }
+      const mongooseMatch = line.match(/\bmodel\s*\(\s*["']([A-Za-z0-9_]+)["']/);
+      if (mongooseMatch?.[1] && databaseModels.length < 100) {
+        databaseModels.push({ name: mongooseMatch[1], kind: "mongoose", filePath: file.path, line: lineNum });
+      }
+      const prismaMatch = file.path.endsWith(".prisma") ? line.match(/^\s*model\s+([A-Za-z0-9_]+)\s*\{/) : null;
+      if (prismaMatch?.[1] && databaseModels.length < 100) {
+        databaseModels.push({ name: prismaMatch[1], kind: "prisma", filePath: file.path, line: lineNum });
+      }
+      const sqlMatch = line.match(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"']?([A-Za-z0-9_]+)[`"']?/i);
+      if (sqlMatch?.[1] && databaseModels.length < 100) {
+        databaseModels.push({ name: sqlMatch[1], kind: "sql", filePath: file.path, line: lineNum });
+      }
+    });
+  }
+
+  const hasTests = analyzed.some((file) => file.category === "test");
+  const hasDocs = files.some((file) => /(^|\/)(readme|contributing|changelog|docs)(\.|\/|$)/i.test(file.path));
+
+  return {
+    languages,
+    frameworks: [...frameworks].sort(),
+    services: [...services].sort(),
+    workspaces: [...workspaces].sort(),
+    hasTests,
+    hasDocs,
+    apiEndpoints,
+    apiCalls,
+    databaseModels
+  };
+};
+
 export const analyzeProjectFiles = (files: SafeRepositoryFile[]) => {
   const analyzed = files.map((file): ProjectFileAnalysis => ({
     filePath: file.path,
@@ -192,9 +346,24 @@ export const analyzeProjectFiles = (files: SafeRepositoryFile[]) => {
     }
   }
 
-  const summary = Object.fromEntries(architectureCategories.map((category) => [
+  const stack = detectProjectStack(files, analyzed);
+  const categorySummary = Object.fromEntries(architectureCategories.map((category) => [
     category,
     analyzed.filter((file) => file.category === category).length
   ]));
-  return { files: analyzed, nodes, relationships, summary };
+  const summary = {
+    ...categorySummary,
+    detectedStack: {
+      languages: stack.languages,
+      frameworks: stack.frameworks,
+      services: stack.services,
+      workspaces: stack.workspaces,
+      hasTests: stack.hasTests,
+      hasDocs: stack.hasDocs
+    },
+    apiEndpoints: stack.apiEndpoints,
+    apiCalls: stack.apiCalls,
+    databaseModels: stack.databaseModels
+  };
+  return { files: analyzed, nodes, relationships, summary, stack };
 };

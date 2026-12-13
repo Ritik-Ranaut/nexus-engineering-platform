@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { requireAuth } from "../middleware/auth.middleware.js";
 import { chat } from "../controllers/project-chat.controller.js";
 import {
@@ -13,8 +13,11 @@ import {
   deleteVectors,
   get,
   importRepository,
+  importZip,
   index,
   list,
+  manifest,
+  retryJob,
   updateIndex
 } from "../controllers/project.controller.js";
 import { search } from "../controllers/project-search.controller.js";
@@ -122,7 +125,18 @@ router.post("/", create);
 router.get("/", list);
 router.get("/:projectId", get);
 router.post("/:projectId/import", indexingRateLimit, importRepository);
+router.post(
+  "/:projectId/import/zip",
+  indexingRateLimit,
+  express.raw({
+    type: ["application/zip", "application/x-zip-compressed", "application/octet-stream"],
+    limit: "25mb"
+  }),
+  importZip
+);
 router.post("/:projectId/import/cancel", indexingRateLimit, cancelImport);
+router.get("/:projectId/manifest", manifest);
+router.post("/:projectId/jobs/retry", indexingRateLimit, retryJob);
 router.post("/:projectId/index", indexingRateLimit, index);
 router.patch("/:projectId/index", indexingRateLimit, updateIndex);
 router.delete("/:projectId/vectors", deleteVectors);

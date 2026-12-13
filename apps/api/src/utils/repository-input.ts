@@ -1,15 +1,20 @@
 import { AppError } from "./app-error.js";
 
 const supportedExtensions = new Set([
-  ".c", ".cc", ".cpp", ".cs", ".css", ".go", ".h", ".hpp", ".html",
-  ".java", ".js", ".jsx", ".md", ".mdx", ".php", ".py", ".rb", ".rs",
-  ".ini", ".json", ".properties", ".rst", ".scss", ".sh", ".sql", ".swift",
-  ".toml", ".ts", ".tsx", ".txt", ".vue", ".xml", ".yaml", ".yml"
+  ".astro", ".c", ".cc", ".cjs", ".cpp", ".cs", ".css", ".go", ".gql", ".gradle",
+  ".graphql", ".h", ".hcl", ".hpp", ".html", ".ini", ".java", ".js", ".json",
+  ".jsx", ".kt", ".kts", ".md", ".mdx", ".mjs", ".php", ".prisma", ".properties",
+  ".proto", ".py", ".rb", ".rs", ".rst", ".scss", ".sh", ".sql", ".svelte",
+  ".swift", ".tf", ".toml", ".ts", ".tsx", ".txt", ".vue", ".xml", ".yaml", ".yml"
 ]);
 
 const sensitiveFileNames = new Set([
   ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519",
   "credentials", "secrets.json"
+]);
+
+const safeEnvTemplateNames = new Set([
+  ".env.example", ".env.sample", ".env.template"
 ]);
 
 const excludedGeneratedFileNames = new Set([
@@ -21,7 +26,7 @@ const excludedGeneratedFileNames = new Set([
 const specialFileNames = new Set([
   "dockerfile", "makefile", "cmakelists.txt", "readme", "license", "licence",
   "contributing", "changelog", "gemfile", "procfile", "jenkinsfile", "vagrantfile", "brewfile",
-  "go.mod"
+  "go.mod", ".env.example", ".env.sample", ".env.template"
 ]);
 
 export interface RepositoryFileInput {
@@ -32,6 +37,22 @@ export interface RepositoryFileInput {
 export interface SafeRepositoryFile {
   path: string;
   content: string;
+}
+
+export interface DiscoveredRepositoryEntry {
+  filePath: string;
+  sizeBytes: number;
+  status: "indexed" | "excluded" | "failed";
+  reason?: string;
+}
+
+export interface RepositoryDiscoveryResult {
+  files: RepositoryFileInput[];
+  manifestEntries: DiscoveredRepositoryEntry[];
+  totalDiscovered: number;
+  resolvedBranch?: string;
+  subdirectory?: string;
+  commitSha?: string;
 }
 
 export const normalizeRepositoryPath = (filePath: string): string => {
@@ -47,21 +68,29 @@ export const normalizeRepositoryPath = (filePath: string): string => {
   return normalized;
 };
 
-const shouldIndex = (filePath: string): boolean => {
+export const classifyExclusionReason = (filePath: string): string | null => {
   const lowerPath = filePath.toLowerCase();
   const baseName = lowerPath.split("/").at(-1) ?? lowerPath;
   if (
     sensitiveFileNames.has(baseName) ||
-    excludedGeneratedFileNames.has(baseName) ||
-    baseName.startsWith(".env.") ||
-    /\.(pem|p12|pfx|key|crt|cer)$/i.test(baseName) ||
-    /\.(min\.js|min\.css|bundle\.js)$/i.test(baseName) ||
-    /(^|\/)(node_modules|vendor|\.git|dist|build|coverage|\.next|__pycache__|\.venv|venv|\.turbo|\.nuxt|\.output|target)\//.test(lowerPath)
-  ) return false;
-  if (specialFileNames.has(baseName)) return true;
+    (baseName.startsWith(".env.") && !safeEnvTemplateNames.has(baseName)) ||
+    /\.(pem|p12|pfx|key|crt|cer)$/i.test(baseName)
+  ) {
+    return "Sensitive credential or environment file excluded";
+  }
+  if (/(^|\/)(node_modules|vendor|\.git|dist|build|coverage|\.next|__pycache__|\.venv|venv|\.turbo|\.nuxt|\.output|target)\//.test(lowerPath)) {
+    return "Generated or dependency directory excluded";
+  }
+  if (excludedGeneratedFileNames.has(baseName) || /\.(min\.js|min\.css|bundle\.js)$/i.test(baseName)) {
+    return "Generated lockfile or minified asset excluded";
+  }
+  if (specialFileNames.has(baseName)) return null;
   const dot = baseName.lastIndexOf(".");
-  return dot >= 0 && supportedExtensions.has(baseName.slice(dot));
+  if (dot >= 0 && supportedExtensions.has(baseName.slice(dot))) return null;
+  return "Unsupported binary or non-source extension";
 };
+
+const shouldIndex = (filePath: string): boolean => classifyExclusionReason(filePath) === null;
 
 export const isIndexableRepositoryPath = (filePath: string) =>
   shouldIndex(normalizeRepositoryPath(filePath));

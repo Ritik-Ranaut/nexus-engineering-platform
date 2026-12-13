@@ -31,7 +31,9 @@ export const indexFilesSchema = z.object({
   files: z.array(z.object({
     path: z.string().min(1).max(512),
     content: z.string().max(300_000)
-  }).strict()).min(1).max(100)
+  }).strict()).min(1).max(100),
+  autoAnalyze: z.boolean().optional(),
+  sourceType: z.enum(["folder", "files"]).optional()
 }).strict().refine(
   ({ files }) => files.reduce((total, file) => total + Buffer.byteLength(file.content, "utf8"), 0) <= 4_000_000,
   { message: "Combined file contents must be 4 MB or smaller", path: ["files"] }

@@ -14,8 +14,13 @@ import {
 } from "../services/project.service.js";
 import {
   cancelRepositoryImport,
-  startRepositoryImport
+  getProjectManifestAndJob,
+  queueAutoAnalysisJob,
+  retryProjectPipeline,
+  startRepositoryImport,
+  startZipImport
 } from "../services/project-import.service.js";
+import { AppError } from "../utils/app-error.js";
 
 export const create: RequestHandler = asyncHandler(async (request, response) => {
   const input = createProjectSchema.parse(request.body);
@@ -69,13 +74,46 @@ export const get: RequestHandler = asyncHandler(async (request, response) => {
 });
 
 export const index: RequestHandler = asyncHandler(async (request, response) => {
-  const { files } = indexFilesSchema.parse(request.body);
+  const { files, autoAnalyze, sourceType } = indexFilesSchema.parse(request.body);
+  const resolvedSourceType = sourceType ?? "files";
   const result = await indexProjectFiles(
     request.params.projectId,
     request.user!.id,
-    files
+    files,
+    { sourceType: resolvedSourceType }
   );
+  let jobId: string | undefined;
+  if (autoAnalyze) {
+    jobId = await queueAutoAnalysisJob(
+      request.params.projectId,
+      request.user!.id,
+      resolvedSourceType,
+      result.generation
+    );
+  }
+  response.status(200).json({ data: { ...result, ...(jobId ? { jobId } : {}) } });
+});
+
+export const importZip: RequestHandler = asyncHandler(async (request, response) => {
+  if (!Buffer.isBuffer(request.body) || request.body.length === 0) {
+    throw new AppError(400, "Upload a valid ZIP archive body", "INVALID_ZIP_ARCHIVE");
+  }
+  const result = await startZipImport(
+    request.params.projectId,
+    request.user!.id,
+    request.body
+  );
+  response.status(202).json({ data: result });
+});
+
+export const manifest: RequestHandler = asyncHandler(async (request, response) => {
+  const result = await getProjectManifestAndJob(request.params.projectId, request.user!.id);
   response.status(200).json({ data: result });
+});
+
+export const retryJob: RequestHandler = asyncHandler(async (request, response) => {
+  const result = await retryProjectPipeline(request.params.projectId, request.user!.id);
+  response.status(202).json({ data: result });
 });
 
 export const importRepository: RequestHandler = asyncHandler(async (request, response) => {

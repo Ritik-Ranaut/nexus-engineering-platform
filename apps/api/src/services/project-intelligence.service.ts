@@ -140,7 +140,8 @@ const graphForProject = async (projectId: string, ownerId: string) => {
       edges: [],
       totalNodes: 0,
       invalidGraphData: false,
-      invalidPackageManifests: []
+      invalidPackageManifests: [],
+      summary: null
     };
   }
   const nodes: GraphNode[] = [];
@@ -347,7 +348,7 @@ const graphForProject = async (projectId: string, ownerId: string) => {
       }
     }
   }
-  return { project, nodes, edges, totalNodes: nodes.length, invalidPackageManifests, invalidGraphData };
+  return { project, nodes, edges, totalNodes: nodes.length, invalidPackageManifests, invalidGraphData, summary: architecture.summary ?? null };
 };
 
 export const getArchitectureGraph = async (
@@ -361,7 +362,7 @@ export const getArchitectureGraph = async (
     if (!filters.neighborhood && filters.layer === "frontend" && !frontendCategories.has(node.category)) return false;
     if (!filters.neighborhood && filters.layer === "backend" && !backendCategories.has(node.category)) return false;
     if (!filters.neighborhood && filters.layer === "data" && node.category !== "model" && node.category !== "package" &&
-        !(node.category === "configuration" && node.filePath?.endsWith("package.json"))) return false;
+        !(node.category === "configuration" && node.filePath && /(?:package\.json|requirements\.txt|go\.mod|Cargo\.toml)$/.test(node.filePath))) return false;
     if (!filters.neighborhood && filters.layer === "tests" && node.category !== "test") return false;
     if (!filters.neighborhood && filters.layer === "configuration" && node.category !== "configuration") return false;
     if (term && !`${node.name} ${node.filePath ?? ""} ${node.type} ${node.symbols.join(" ")}`
@@ -403,7 +404,8 @@ export const getArchitectureGraph = async (
         `${filePath} is invalid; its package dependency edges were omitted.`
       )),
       ...(graph.invalidGraphData ? ["Malformed or duplicate architecture records were omitted from this graph response."] : [])
-    ]
+    ],
+    summary: graph.summary
   };
 };
 

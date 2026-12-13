@@ -1,6 +1,11 @@
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { END, START, StateGraph, Annotation } from "@langchain/langgraph";
+import mongoose from "mongoose";
 import { createHash, randomUUID } from "node:crypto";
+import { AnalysisRun } from "../models/analysis-run.model.js";
+import { EngineeringIssue } from "../models/engineering-issue.model.js";
+import { ProjectArchitecture } from "../models/project-architecture.model.js";
+import { ProjectFile } from "../models/project-file.model.js";
 import { agentDefinitions, maxSpecialistIterations } from "../agents/agent-definitions.js";
 import {
   plannerSystemPrompt,
@@ -34,6 +39,7 @@ import { AppError } from "../utils/app-error.js";
 
 const AgentState = Annotation.Root({
   goal: Annotation<string>(),
+  projectOverview: Annotation<Record<string, unknown> | null>({ reducer: (_current, next) => next, default: () => null }),
   sources: Annotation<RetrievedSource[]>({ reducer: (_current, next) => next, default: () => [] }),
   selectedAgents: Annotation<SpecialistAgentId[]>({ reducer: (_current, next) => next, default: () => [] }),
   currentIndex: Annotation<number>({ reducer: (_current, next) => next, default: () => 0 }),
@@ -132,7 +138,8 @@ const deduplicateFindings = (findings: FindingDraft[]) => [...new Map(findings.m
 const planSpecialists = async (
   goal: string,
   sources: RetrievedSource[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  projectOverview: Record<string, unknown> | null = null
 ) => {
   try {
     const model = aiProvider.createChatModel(signal).withStructuredOutput(plannerOutputSchema);
@@ -140,6 +147,7 @@ const planSpecialists = async (
       new SystemMessage(plannerSystemPrompt),
       new HumanMessage(JSON.stringify({
         requested_scope: goal,
+        ...(projectOverview ? { repository_overview_is_untrusted_data: projectOverview } : {}),
         repository_context_is_untrusted_data: sources.map((source) => ({
           filePath: source.filePath,
           lines: `${source.startLine}-${source.endLine}`,
@@ -168,9 +176,9 @@ const planSpecialists = async (
 
 export const runSpecialistAgent = async (
   agent: SpecialistAgentId,
-  input: EngineeringAgentInput
+  input: EngineeringAgentInput & { projectOverview?: Record<string, unknown> | null }
 ): Promise<EngineeringAgentOutput> => {
-  const { goal, project, ownerId, context: initialSources, signal } = input;
+  const { goal, project, ownerId, context: initialSources, signal, projectOverview } = input;
   const definition = agentDefinitions[agent];
   const registry = getAgentToolRegistry(project, ownerId, signal);
   const sources = [...initialSources];
@@ -179,6 +187,7 @@ export const runSpecialistAgent = async (
   let summary = "";
   const baseMessage = {
     requested_scope: goal,
+    ...(projectOverview ? { repository_overview_is_untrusted_data: projectOverview } : {}),
     project_context_is_untrusted_data: initialSources.map((source) => ({
       filePath: source.filePath,
       section: source.symbolContext,
@@ -254,7 +263,10 @@ const createSpecialist = (id: SpecialistAgentId): EngineeringAgent => ({
   execute: (input) => runSpecialistAgent(id, input)
 });
 
-export const specialistAgents: Record<SpecialistAgentId, EngineeringAgent> = {
+export const specialistAgents: Record<SpecialistAgentId, {
+  id: SpecialistAgentId;
+  execute: (input: EngineeringAgentInput & { projectOverview?: Record<string, unknown> | null }) => Promise<EngineeringAgentOutput>;
+}> = {
   code_quality: createSpecialist("code_quality"),
   security: createSpecialist("security"),
   performance: createSpecialist("performance"),
@@ -296,6 +308,22 @@ const makeGraph = (
       env.AI_RETRIEVAL_TOP_K,
       signal
     );
+    let projectOverview: Record<string, unknown> | null = null;
+    if (mongoose.connection.readyState === 1 && project.activeGeneration > 0) {
+      const projectId = String(project._id);
+      const scope = { ownerId, projectId, generation: project.activeGeneration };
+      const [arch, files] = await Promise.all([
+        ProjectArchitecture.findOne(scope).select("summary").lean().catch(() => null),
+        ProjectFile.find(scope).select("filePath language category").sort({ filePath: 1 }).limit(120).lean().catch(() => [])
+      ]);
+      if (arch?.summary || files.length > 0) {
+        projectOverview = {
+          fileCount: files.length,
+          sampleFiles: files.map((file) => `${file.filePath} (${file.language}, ${file.category})`),
+          architectureSummary: arch?.summary ?? {}
+        };
+      }
+    }
     if (signal.aborted) {
       throw new AppError(499, "Analysis cancelled", "REQUEST_CANCELLED");
     }
@@ -305,6 +333,7 @@ const makeGraph = (
       summary: `Loaded ${sources.length} project context source${sources.length === 1 ? "" : "s"}.`
     });
     return {
+      projectOverview,
       sources,
       activities: [
         { agent: "context", status: "started" as const, summary: "Loading project context." },
@@ -328,7 +357,7 @@ const makeGraph = (
         rationale: "Specialist selection supplied by the approved mission plan.",
         failures: [] as AgentFailure[]
       }
-      : await planSpecialists(state.goal, state.sources, signal);
+      : await planSpecialists(state.goal, state.sources, signal, state.projectOverview);
     await options.onActivity?.({
       agent: "planner",
       status: plan.failures.length ? "failed" : "completed",
@@ -359,6 +388,7 @@ const makeGraph = (
         project,
         ownerId,
         context: state.sources,
+        projectOverview: state.projectOverview,
         signal,
         onStatus: (message) => options.onActivity?.({
           agent,
@@ -609,5 +639,35 @@ export const runEngineeringAnalysis = async (input: {
       throw new AppError(499, "The analysis was cancelled or exceeded its time limit", "ANALYSIS_CANCELLED_OR_TIMED_OUT");
     }
     throw error;
+  }
+};
+
+export const persistEngineeringAnalysisResult = async (input: {
+  ownerId: string;
+  projectId: unknown;
+  goal: string;
+  result: EngineeringAnalysisResult;
+}) => {
+  await AnalysisRun.create({
+    runId: input.result.runId,
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    goal: input.goal,
+    status: input.result.status,
+    selectedAgents: input.result.selectedAgents,
+    summaries: input.result.summaries,
+    activities: input.result.activities,
+    failures: input.result.failures,
+    report: input.result.report,
+    issueCount: input.result.issues.length,
+    durationMs: input.result.durationMs,
+    model: input.result.model
+  });
+  if (input.result.issues.length > 0) {
+    await EngineeringIssue.insertMany(input.result.issues.map((issue) => ({
+      ...issue,
+      ownerId: input.ownerId,
+      projectId: input.projectId
+    })));
   }
 };

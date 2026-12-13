@@ -1758,19 +1758,35 @@ body {
 }
 
 /* Unified Subpage Navigation */
-.chat-header .chat-project-title {
+.workspace-header {
+  min-height: 76px;
+  height: auto;
+  padding-top: 12px;
+  padding-bottom: 12px;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.workspace-header .chat-project-title {
   position: static;
   transform: none;
   margin-right: auto;
   margin-left: 18px;
   min-width: 0;
+  max-width: 340px;
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .project-subnav {
   flex-wrap: wrap;
   gap: 14px;
+}
+
+.project-subnav .back-link {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .back-link-active {

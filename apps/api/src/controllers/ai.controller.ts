@@ -7,36 +7,54 @@ import { asyncHandler } from "../utils/async-handler.js";
 export const health: RequestHandler = asyncHandler(async (_request, response) => {
   try {
     const provider = await checkAIProviderHealth();
-    const status = provider.connected && provider.chatModel.available &&
+    const modelsAvailable = provider.chatModel.available &&
       provider.embeddingModel.available && provider.embeddingModel.capable;
-    response.status(status ? 200 : 503).json({
+    const status = !provider.connected ? "unavailable" : modelsAvailable ? "healthy" : "degraded";
+    const responseStatus = status === "healthy" ? 200 : 503;
+    console.info("AI health check completed", {
+      event: "ai_health_check",
+      provider: provider.provider,
+      httpStatus: responseStatus,
+      connected: provider.connected,
+      chatModelAvailable: provider.chatModel.available,
+      embeddingModelAvailable: provider.embeddingModel.available && provider.embeddingModel.capable
+    });
+    response.status(responseStatus).json({
       data: {
-        provider: provider.provider,
+        status,
+        services: {
+          api: { status: "healthy" },
+          aiService: { status },
+          llmProvider: { status }
+        },
         ollama: {
           connected: provider.connected,
           chatModelAvailable: provider.chatModel.available,
           embeddingModelAvailable: provider.embeddingModel.available && provider.embeddingModel.capable
-        },
-        models: {
-          chat: provider.chatModel.name,
-          embedding: provider.embeddingModel.name
         }
       }
     });
   } catch (error) {
     console.warn("Ollama health check failed", {
+      event: "ai_health_check",
+      provider: env.AI_PROVIDER,
+      httpStatus: 503,
       errorType: error instanceof Error ? error.name : "UnknownError",
       timedOut: error instanceof Error && error.name === "TimeoutError"
     });
     response.status(503).json({
       data: {
-        provider: env.AI_PROVIDER,
+        status: "unavailable",
+        services: {
+          api: { status: "healthy" },
+          aiService: { status: "unavailable" },
+          llmProvider: { status: "unavailable" }
+        },
         ollama: {
           connected: false,
           chatModelAvailable: false,
           embeddingModelAvailable: false
-        },
-        models: { chat: env.OLLAMA_CHAT_MODEL, embedding: env.OLLAMA_EMBEDDING_MODEL }
+        }
       }
     });
   }

@@ -2,8 +2,13 @@ import { ChatOllama, OllamaEmbeddings } from "@langchain/ollama";
 import { env } from "../config/env.js";
 import type { AIProvider, AIProviderHealth } from "./ai-provider.types.js";
 
-const fetchWithTimeout = (additionalSignal?: AbortSignal): typeof fetch => (input, init) => {
-  const timeoutSignal = AbortSignal.timeout(env.AI_REQUEST_TIMEOUT_MS);
+const HEALTH_REQUEST_TIMEOUT_MS = 5_000;
+
+const fetchWithTimeout = (
+  additionalSignal?: AbortSignal,
+  timeoutMs = env.AI_REQUEST_TIMEOUT_MS
+): typeof fetch => (input, init) => {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const signals = [init?.signal, additionalSignal, timeoutSignal].filter(
     (signal): signal is AbortSignal => signal !== undefined
   );
@@ -32,11 +37,14 @@ const parseModelTags = (body: unknown): ModelTag[] => {
 };
 
 const inspectModelCapabilities = async (model: string): Promise<string[]> => {
-  const response = await fetchWithTimeout()(new URL("/api/show", env.OLLAMA_BASE_URL), {
+  const response = await fetchWithTimeout(undefined, HEALTH_REQUEST_TIMEOUT_MS)(
+    new URL("/api/show", env.OLLAMA_BASE_URL),
+    {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model })
-  });
+    }
+  );
   if (!response.ok) return [];
   const body: unknown = await response.json();
   return typeof body === "object" && body !== null && "capabilities" in body &&
@@ -71,7 +79,9 @@ export class OllamaProvider implements AIProvider {
   }
 
   async checkHealth(): Promise<AIProviderHealth> {
-    const response = await fetchWithTimeout()(new URL("/api/tags", env.OLLAMA_BASE_URL));
+    const response = await fetchWithTimeout(undefined, HEALTH_REQUEST_TIMEOUT_MS)(
+      new URL("/api/tags", env.OLLAMA_BASE_URL)
+    );
     if (!response.ok) {
       return {
         provider: this.name,

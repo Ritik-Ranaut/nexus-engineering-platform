@@ -19,6 +19,10 @@ import {
 } from "../utils/github-url";
 
 type ImportSourceMode = "github" | "zip" | "files";
+type AIStatus = "Online" | "Connecting" | "Degraded" | "Offline" | "Authentication Required";
+
+const AI_HEALTH_POLL_MS = 20_000;
+const AI_HEALTH_MAX_BACKOFF_MS = 120_000;
 
 const importInProgress = (status: Project["indexingStatus"]) =>
   ["pending", "validating", "discovering", "cloning", "indexing", "analyzing"].includes(status);
@@ -82,7 +86,7 @@ export function WorkspacePage() {
   const [cancellingProjectId, setCancellingProjectId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [aiStatus, setAiStatus] = useState("Checking local model…");
+  const [aiStatus, setAiStatus] = useState<AIStatus>("Connecting");
   const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null);
   const [summaries, setSummaries] = useState<Record<string, ProjectSummaryData>>({});
   const [cardMessages, setCardMessages] = useState<Record<string, { kind: "error" | "success"; text: string }>>({});
@@ -314,22 +318,61 @@ export function WorkspacePage() {
 
   useEffect(() => {
     let active = true;
-    Promise.allSettled([aiApi.health(), aiApi.systemHealth()]).then(([aiRes, sysRes]) => {
-      if (!active) return;
-      if (sysRes.status === "fulfilled") {
-        setSystemHealth(sysRes.value);
+    let inFlight = false;
+    let systemHealthLoaded = false;
+    let failures = 0;
+    let timer: number | undefined;
+    let controller: AbortController | undefined;
+
+    const poll = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      controller = new AbortController();
+      let delay = AI_HEALTH_POLL_MS;
+      try {
+        const health = await aiApi.health(controller.signal);
+        const online = health.ollama.connected &&
+          health.ollama.chatModelAvailable && health.ollama.embeddingModelAvailable;
+        const providerConnected = health.ollama.connected;
+        const status = health.status ?? (online ? "healthy" : providerConnected ? "degraded" : "unavailable");
+        if (active) {
+          setAiStatus(status === "healthy" ? "Online" : status === "unavailable" ? "Offline" : "Degraded");
+          failures = status === "healthy" ? 0 : failures + 1;
+        }
+        if (active && !systemHealthLoaded) {
+          try {
+            setSystemHealth(await aiApi.systemHealth(controller.signal));
+            systemHealthLoaded = true;
+          } catch {
+            if (controller.signal.aborted) return;
+          }
+        }
+        if (status !== "healthy") {
+          delay = Math.min(AI_HEALTH_POLL_MS * 2 ** (failures - 1), AI_HEALTH_MAX_BACKOFF_MS);
+        }
+      } catch (pollError) {
+        if (!active || controller.signal.aborted) return;
+        failures += 1;
+        if (pollError instanceof ApiError && pollError.status === 401) {
+          setAiStatus("Authentication Required");
+        } else if (pollError instanceof ApiError && pollError.status === 0) {
+          setAiStatus("Offline");
+        } else {
+          setAiStatus("Degraded");
+        }
+        delay = Math.min(AI_HEALTH_POLL_MS * 2 ** (failures - 1), AI_HEALTH_MAX_BACKOFF_MS);
+      } finally {
+        inFlight = false;
+        if (active) timer = window.setTimeout(poll, delay);
       }
-      if (aiRes.status === "fulfilled") {
-        const health = aiRes.value;
-        if (!health.ollama.connected) setAiStatus("Ollama offline");
-        else if (!health.ollama.chatModelAvailable) setAiStatus("Chat model unavailable");
-        else if (!health.ollama.embeddingModelAvailable) setAiStatus("Embedding model unavailable");
-        else setAiStatus("Local models ready");
-      } else {
-        setAiStatus(aiRes.reason instanceof Error ? aiRes.reason.message : "AI service unavailable");
-      }
-    });
-    return () => { active = false; };
+    };
+
+    void poll();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      controller?.abort();
+    };
   }, []);
 
   const handleLocalFileSelection = (selected: FileList | null, fromFolder: boolean) => {
@@ -542,8 +585,8 @@ export function WorkspacePage() {
           </div>
           <div className="stat-card">
             <span className="stat-label">Service Health</span>
-            <span className={`stat-value ${aiStatus === "Local models ready" && systemHealth?.mongodb !== false ? "text-success" : "text-warn"}`}>
-              {systemHealth ? systemHealth.status.toUpperCase() : aiStatus === "Local models ready" ? "ONLINE" : "CHECKING"}
+            <span className={`stat-value ${aiStatus === "Online" && systemHealth?.mongodb !== false ? "text-success" : "text-warn"}`}>
+              {aiStatus.toUpperCase()}
             </span>
             <span className="stat-sub">
               DB: {systemHealth?.services.mongodb.status ?? "checking"} · AI: {aiStatus} · Git: {systemHealth?.services.git.available ? "ready" : "fallback"}
@@ -554,7 +597,7 @@ export function WorkspacePage() {
         <section className="project-create-card">
           <div className="section-heading">
             <div><span className="card-overline">REPOSITORY & SOURCE INGESTION</span><h2>Ingest a Project</h2></div>
-            <span className={`local-badge${aiStatus === "Local models ready" ? " ai-ready" : " ai-unavailable"}`}><i className="status-dot" /> {aiStatus.toUpperCase()}</span>
+            <span className={`local-badge${aiStatus === "Online" ? " ai-ready" : " ai-unavailable"}`} aria-live="polite"><i className="status-dot" /> {aiStatus.toUpperCase()}</span>
           </div>
 
           <div className="import-mode-tabs" role="tablist" aria-label="Import source type">
@@ -653,9 +696,11 @@ export function WorkspacePage() {
               </div>
             )}
 
-            {aiStatus !== "Local models ready" && (
+            {aiStatus !== "Online" && aiStatus !== "Connecting" && (
               <div className="ai-notice" role="status">
-                {aiStatus}. Static discovery & deterministic security/quality checks still run, while AI chat & multi-agent audits require Ollama models.
+                {aiStatus === "Authentication Required"
+                  ? "Your session needs attention before AI health can be checked."
+                  : `${aiStatus}. Static discovery & deterministic security/quality checks still run, while AI chat & multi-agent audits require Ollama models.`}
               </div>
             )}
             {error && <div className="form-alert" role="alert">{error}</div>}

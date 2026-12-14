@@ -526,6 +526,12 @@ export interface FixProposalListItem extends Omit<FixProposal, "changes" | "find
 }
 
 export interface AIHealth {
+  status?: "healthy" | "degraded" | "unavailable";
+  services?: {
+    api: { status: string };
+    aiService: { status: string };
+    llmProvider: { status: string };
+  };
   ollama: {
     connected: boolean;
     chatModelAvailable: boolean;
@@ -1061,24 +1067,30 @@ export const fixProposalApi = {
 };
 
 export const aiApi = {
-  async health(): Promise<AIHealth> {
+  async health(signal?: AbortSignal): Promise<AIHealth> {
     let response: Response;
     try {
-      response = await fetch("/api/ai/health", { credentials: "include" });
+      response = await fetch("/api/ai/health", { credentials: "include", signal });
     } catch {
+      if (signal?.aborted) throw new ApiError("The request was cancelled", 0, "REQUEST_CANCELLED");
       throw new ApiError("Unable to reach the NEXUS API", 0);
     }
     const body = await response.json().catch(() => null) as ApiResponse<AIHealth> | null;
     if (!body?.data) {
-      throw new ApiError("AI service status could not be read", response.status);
+      const errorBody = body as unknown as ApiErrorResponse | null;
+      const message = response.status === 401
+        ? "Authentication required"
+        : errorBody?.error?.message ?? "AI service status could not be read";
+      throw new ApiError(message, response.status, errorBody?.error?.code);
     }
     return body.data;
   },
-  async systemHealth(): Promise<SystemHealth> {
+  async systemHealth(signal?: AbortSignal): Promise<SystemHealth> {
     let response: Response;
     try {
-      response = await fetch("/api/health", { credentials: "include" });
+      response = await fetch("/api/health", { credentials: "include", signal });
     } catch {
+      if (signal?.aborted) throw new ApiError("The request was cancelled", 0, "REQUEST_CANCELLED");
       throw new ApiError("Unable to reach the NEXUS API", 0);
     }
     const body = await response.json().catch(() => null) as SystemHealth | null;

@@ -706,6 +706,31 @@ describe("project context API", () => {
     expect(response.text).toContain("src/auth.ts");
   });
 
+  it("exposes minimal AI health status without authentication", async () => {
+    vi.mocked(aiProvider.checkHealth).mockResolvedValueOnce({
+      provider: "ollama",
+      connected: true,
+      chatModel: { name: "test-chat", available: true },
+      embeddingModel: { name: "test-embedding", available: true, capable: true }
+    });
+    const response = await request(app).get("/api/ai/health").expect(200);
+    expect(response.body.data).toMatchObject({
+      status: "healthy",
+      services: {
+        api: { status: "healthy" },
+        aiService: { status: "healthy" },
+        llmProvider: { status: "healthy" }
+      },
+      ollama: {
+        connected: true,
+        chatModelAvailable: true,
+        embeddingModelAvailable: true
+      }
+    });
+    expect(JSON.stringify(response.body)).not.toContain("test-chat");
+    expect(JSON.stringify(response.body)).not.toContain("test-embedding");
+  });
+
   it("reports Ollama connectivity and failed-model availability without secrets", async () => {
     vi.mocked(aiProvider.checkHealth).mockResolvedValueOnce({
       provider: "ollama",

@@ -5,6 +5,11 @@ import { checkAIProviderHealth, embedText, generateText } from "../services/ai.s
 import { asyncHandler } from "../utils/async-handler.js";
 
 export const health: RequestHandler = asyncHandler(async (_request, response) => {
+  const startedAt = Date.now();
+  console.info("AI health check started", {
+    event: "ai_health_check_attempt",
+    provider: env.AI_PROVIDER
+  });
   try {
     const provider = await checkAIProviderHealth();
     const modelsAvailable = provider.chatModel.available &&
@@ -14,10 +19,12 @@ export const health: RequestHandler = asyncHandler(async (_request, response) =>
     console.info("AI health check completed", {
       event: "ai_health_check",
       provider: provider.provider,
+      status,
       httpStatus: responseStatus,
       connected: provider.connected,
       chatModelAvailable: provider.chatModel.available,
-      embeddingModelAvailable: provider.embeddingModel.available && provider.embeddingModel.capable
+      embeddingModelAvailable: provider.embeddingModel.available && provider.embeddingModel.capable,
+      latencyMs: Date.now() - startedAt
     });
     response.status(responseStatus).json({
       data: {
@@ -35,12 +42,17 @@ export const health: RequestHandler = asyncHandler(async (_request, response) =>
       }
     });
   } catch (error) {
+    const cause = typeof error === "object" && error !== null && "cause" in error
+      ? (error as { cause?: { code?: unknown } }).cause
+      : undefined;
     console.warn("Ollama health check failed", {
       event: "ai_health_check",
       provider: env.AI_PROVIDER,
       httpStatus: 503,
       errorType: error instanceof Error ? error.name : "UnknownError",
-      timedOut: error instanceof Error && error.name === "TimeoutError"
+      errorCode: typeof cause?.code === "string" ? cause.code : undefined,
+      timedOut: error instanceof Error && error.name === "TimeoutError",
+      latencyMs: Date.now() - startedAt
     });
     response.status(503).json({
       data: {

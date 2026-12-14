@@ -319,7 +319,7 @@ export function WorkspacePage() {
   useEffect(() => {
     let active = true;
     let inFlight = false;
-    let systemHealthLoaded = false;
+    let lastStatus: string | null = null;
     let failures = 0;
     let timer: number | undefined;
     let controller: AbortController | undefined;
@@ -339,10 +339,10 @@ export function WorkspacePage() {
           setAiStatus(status === "healthy" ? "Online" : status === "unavailable" ? "Offline" : "Degraded");
           failures = status === "healthy" ? 0 : failures + 1;
         }
-        if (active && !systemHealthLoaded) {
+        if (active && lastStatus !== status) {
+          lastStatus = status;
           try {
             setSystemHealth(await aiApi.systemHealth(controller.signal));
-            systemHealthLoaded = true;
           } catch {
             if (controller.signal.aborted) return;
           }
@@ -367,7 +367,7 @@ export function WorkspacePage() {
       }
     };
 
-    void poll();
+    timer = window.setTimeout(poll, 0);
     return () => {
       active = false;
       if (timer !== undefined) window.clearTimeout(timer);

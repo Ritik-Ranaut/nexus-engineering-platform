@@ -752,6 +752,22 @@ describe("project context API", () => {
     const failed = await owner.get("/api/ai/health").expect(503);
     expect(failed.body.data.ollama.connected).toBe(false);
     expect(JSON.stringify(failed.body)).not.toContain("Ollama offline");
+
+    vi.mocked(aiProvider.checkHealth).mockResolvedValueOnce({
+      provider: "ollama",
+      connected: true,
+      chatModel: { name: "test-chat", available: true },
+      embeddingModel: { name: "test-embedding", available: false, capable: false }
+    });
+    const degraded = await owner.get("/api/ai/health").expect(503);
+    expect(degraded.body.data).toMatchObject({
+      status: "degraded",
+      services: {
+        api: { status: "healthy" },
+        aiService: { status: "degraded" },
+        llmProvider: { status: "degraded" }
+      }
+    });
   });
 
   it("uses the non-production playground to validate chat and embeddings", async () => {

@@ -188,7 +188,7 @@ const createLocalOllamaServer = () =>
     res.end(JSON.stringify({ error: "Not found" }));
   });
 
-async function main() {
+export async function startE2EServer() {
   if (!fs.existsSync(webDist)) {
     throw new Error(`Missing built frontend at ${webDist}. Run npm run build first.`);
   }
@@ -302,14 +302,11 @@ async function main() {
   });
 
   await new Promise<void>((resolve) => gatewayServer.listen(webPort, "127.0.0.1", () => resolve()));
-  console.log(`[E2E_SERVER_READY] ${originUrl} (api:${apiPort}, ollama:${ollamaPort})`);
 
   let shuttingDown = false;
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
-    const forceTimer = setTimeout(() => process.exit(0), 1500);
-    forceTimer.unref();
     try {
       gatewayServer.closeAllConnections?.();
       apiServer.closeAllConnections?.();
@@ -319,20 +316,15 @@ async function main() {
       apiServer.close();
       ollamaServer.close();
       await Promise.race([mongoose.disconnect(), new Promise((r) => setTimeout(r, 400))]);
-      await Promise.race([database.stop(), new Promise((r) => setTimeout(r, 600))]);
+      await Promise.race([database.stop(), new Promise((r) => setTimeout(r, 1000))]);
     } catch {
       // Ignore teardown errors
     }
-    process.exit(0);
   };
 
-  process.on("SIGINT", () => void shutdown());
-  process.on("SIGTERM", () => void shutdown());
-  process.on("SIGHUP", () => void shutdown());
-  process.stdin.on("end", () => void shutdown());
+  return shutdown;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+export default async function globalSetup() {
+  return startE2EServer();
+}

@@ -1492,14 +1492,21 @@ body {
 .field-hint { color: #7a8391; font-weight: 400; font-size: 11px; }
 
 .project-cards-grid {
-  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(430px, 100%), 1fr));
+}
+
+.project-intelligence-card {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-header-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
+  min-width: 0;
 }
 
 .project-avatar {
@@ -1888,6 +1895,8 @@ body {
 /* Import Mode Tabs, Manifest Integrity Box & Architecture Stack Summary */
 .import-mode-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 6px;
   margin-top: 18px;
   padding: 4px;
@@ -2764,4 +2773,9 @@ body {
   .nx-page-inner { padding: 18px 14px 44px; }
   .nx-topbar { padding: 0 14px; }
   .nx-page-container .issues-filters { grid-template-columns: 1fr; }
+  .project-dashboard { width: 100%; padding: 24px 14px 48px; }
+  .section-heading { flex-wrap: wrap; gap: 10px; }
+  .nx-main-column,
+  .nx-page-container { min-width: 0; max-width: 100%; overflow-x: clip; }
+  .workspace-meta { flex-wrap: wrap; }
 }

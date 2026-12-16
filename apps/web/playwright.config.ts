@@ -43,18 +43,11 @@ export default defineConfig({
     timeout: 10_000
   },
   reporter: [["list"]],
+  globalSetup: "./e2e/e2e-server.ts",
   use: {
     baseURL,
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     launchOptions: executablePath ? { executablePath } : undefined
-  },
-  webServer: {
-    command: "npx tsx e2e/e2e-server.ts",
-    url: `${baseURL}/api/health`,
-    reuseExistingServer: false,
-    timeout: 60_000,
-    stdout: "pipe",
-    stderr: "pipe"
   }
 });

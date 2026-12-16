@@ -31,7 +31,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     await page.goto("/workspace");
     await expect(page).toHaveURL(/\/login$/);
 
-    await page.getByRole("link", { name: /create account|sign up|register/i }).first().click();
+    await page.getByRole("link", { name: /create an? account|sign up|register/i }).first().click();
     await expect(page).toHaveURL(/\/register$/);
 
     await page.getByPlaceholder("Ada Lovelace").fill("E2E Playwright User");
@@ -118,7 +118,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     await expect(page.getByText(/3 eligible files selected/i)).toBeVisible();
     await page.getByRole("button", { name: /import and analyze project/i }).click();
 
-    const projectCard = page.locator(".project-card").filter({ hasText: "Playwright Sample Repo" });
+    const projectCard = page.locator(".project-intelligence-card").filter({ hasText: "Playwright Sample Repo" });
     await expect(projectCard).toBeVisible();
     await expect(projectCard.locator("a", { hasText: "Overview" })).toBeVisible({ timeout: 20_000 });
 
@@ -128,7 +128,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     await expect(renameDialog).toBeVisible();
     await renameDialog.locator("input").fill("Playwright Renamed Repo");
     await renameDialog.getByRole("button", { name: /save/i }).click();
-    const renamedCard = page.locator(".project-card").filter({ hasText: "Playwright Renamed Repo" });
+    const renamedCard = page.locator(".project-intelligence-card").filter({ hasText: "Playwright Renamed Repo" });
     await expect(renamedCard).toBeVisible();
 
     // 1. Project Overview
@@ -147,7 +147,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     await page.getByRole("button", { name: "Semantic Search" }).click();
     await expect(page.locator(".nx-semantic-results")).toBeVisible();
     await page.locator(".nx-semantic-hit").first().click();
-    await expect(page.locator(".code-lines-view")).toBeVisible();
+    await expect(page.locator(".code-view-body")).toBeVisible();
 
     // 3. Architecture Explorer
     await page.getByRole("link", { name: /Architecture/i }).first().click();
@@ -224,7 +224,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     // 9. Delete project cleanup on Workspace
     await page.getByRole("link", { name: "Projects" }).click();
     await expect(page).toHaveURL(/\/workspace$/);
-    const cardToDelete = page.locator(".project-card").filter({ hasText: "Playwright Renamed Repo" });
+    const cardToDelete = page.locator(".project-intelligence-card").filter({ hasText: "Playwright Renamed Repo" });
     await cardToDelete.getByRole("button", { name: "Delete" }).click();
     await page.getByRole("dialog").getByRole("button", { name: /delete/i }).click();
     await expect(cardToDelete).toHaveCount(0);
@@ -257,7 +257,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
       }
     ]);
     await page.getByRole("button", { name: /import and analyze project/i }).click();
-    const card = page.locator(".project-card").filter({ hasText: "Responsive Test Repo" });
+    const card = page.locator(".project-intelligence-card").filter({ hasText: "Responsive Test Repo" });
     await expect(card.locator("a", { hasText: "Overview" })).toBeVisible({ timeout: 20_000 });
     await card.locator("a", { hasText: "Overview" }).click();
     await expect(page).toHaveURL(/\/overview$/);

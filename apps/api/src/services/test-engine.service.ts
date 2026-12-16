@@ -48,7 +48,7 @@ export const getProjectTestingSummary = async (projectId: string, ownerId: strin
   const testableSourceFiles = files.filter((f) =>
     f.category !== "test" &&
     f.category !== "configuration" &&
-    f.category !== "other" &&
+    f.category !== "documentation" &&
     /\.(ts|tsx|js|jsx|py|go|rs|java)$/i.test(f.filePath)
   );
 

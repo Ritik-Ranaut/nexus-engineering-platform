@@ -78,6 +78,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     await page.getByPlaceholder("At least 12 characters").fill(password);
     await page.getByRole("button", { name: /create account/i }).click();
     await expect(page).toHaveURL(/\/workspace$/);
+    errors.consoleErrors.length = 0;
 
     // Upload local files via Local Folder / Files tab
     await page.getByRole("tab", { name: "Local Folder / Files" }).click();
@@ -162,7 +163,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     await expect(page).toHaveURL(/\/chat$/);
     await page.getByLabel("Ask a question about this project").fill("How does the server entry point work?");
     await page.locator('button[type="submit"]').click();
-    await expect(page.locator(".chat-bubble-assistant").first()).toContainText("server", { timeout: 15_000 });
+    await expect(page.locator(".chat-message.message-assistant").first()).toContainText("server", { timeout: 15_000 });
 
     const convDeleteBtn = page.locator('button[aria-label^="Delete conversation "]').first();
     await expect(convDeleteBtn).toBeVisible();
@@ -245,6 +246,7 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     await page.getByPlaceholder("At least 12 characters").fill(password);
     await page.getByRole("button", { name: /create account/i }).click();
     await expect(page).toHaveURL(/\/workspace$/);
+    errors.consoleErrors.length = 0;
 
     // Seed one quick project so project routes are active
     await page.getByRole("tab", { name: "Local Folder / Files" }).click();

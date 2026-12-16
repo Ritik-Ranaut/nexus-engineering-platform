@@ -93,18 +93,21 @@ const buildChatCompletion = (messages: Array<{ role?: string; content?: string }
     });
   }
 
-  if (joined.includes("Vitest") || joined.includes("test suite") || joined.includes("Generate unit tests")) {
-    return [
-      "```ts",
-      'import { describe, it, expect } from "vitest";',
-      "",
-      'describe("generated unit suite", () => {',
-      '  it("verifies core export contract", () => {',
-      "    expect(true).toBe(true);",
-      "  });",
-      "});",
-      "```"
-    ].join("\n");
+  if (joined.includes("unit/integration test suite") || joined.includes("Suggested test path:")) {
+    return JSON.stringify({
+      testFilePath: "server.test.ts",
+      framework: "Vitest",
+      rationale: "Covers exported server handlers and rejects unsafe payloads.",
+      testCode: [
+        'import { describe, it, expect } from "vitest";',
+        "",
+        'describe("server module", () => {',
+        '  it("verifies core export contract", () => {',
+        "    expect(true).toBe(true);",
+        "  });",
+        "});"
+      ].join("\n")
+    });
   }
 
   return "The Express server entry point configures health and project routes [S1] in src/server.ts.";

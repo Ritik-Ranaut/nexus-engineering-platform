@@ -8,9 +8,11 @@ import {
   getFixProposalDiff,
   listFixProposals,
   recordFixProposalReview,
+  rollbackAppliedFixProposal,
   validateFixProposal
 } from "../services/fix-proposal.service.js";
 import {
+  applyFixProposalSchema,
   generateFixProposalSchema,
   proposalDecisionSchema,
   proposalListSchema
@@ -90,12 +92,23 @@ export const reviewed: RequestHandler = asyncHandler(async (request, response) =
 });
 
 export const apply: RequestHandler = asyncHandler(async (request, response) => {
-  const proposal = await applyApprovedFixProposal(
+  const { mode } = applyFixProposalSchema.parse(request.body ?? {});
+  const result = await applyApprovedFixProposal(
+    request.params.projectId,
+    request.user!.id,
+    request.params.proposalId,
+    mode
+  );
+  response.status(200).json({ data: result });
+});
+
+export const rollback: RequestHandler = asyncHandler(async (request, response) => {
+  const result = await rollbackAppliedFixProposal(
     request.params.projectId,
     request.user!.id,
     request.params.proposalId
   );
-  response.status(200).json({ data: { proposal } });
+  response.status(200).json({ data: result });
 });
 
 export const exportPatch: RequestHandler = asyncHandler(async (request, response) => {

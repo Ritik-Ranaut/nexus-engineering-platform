@@ -44,6 +44,9 @@ export function FixProposalsPage() {
   const [proposal, setProposal] = useState<FixProposal | null>(null);
   const [verificationRuns, setVerificationRuns] = useState<VerificationRun[]>([]);
   const [verificationBusy, setVerificationBusy] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [sandboxAction, setSandboxAction] = useState<"apply" | "rollback" | null>(null);
   const [pendingDecision, setPendingDecision] = useState<"approved" | "rejected" | null>(null);
   const [deciding, setDeciding] = useState(false);
   const [exportedBundle, setExportedBundle] = useState<{
@@ -261,6 +264,46 @@ export function FixProposalsPage() {
     }
   };
 
+  const confirmSandboxAction = async () => {
+    if (!proposal || !sandboxAction) return;
+    setError(null);
+    setNotice(null);
+    if (sandboxAction === "apply") {
+      setApplyBusy(true);
+      try {
+        const res = await fixProposalApi.apply(projectId, proposal.proposalId, "isolated_branch");
+        setProposal(res.proposal);
+        const msg = res.worktree
+          ? `Applied safely to isolated git branch ${res.worktree.branchName} (${res.worktree.commitSha}).`
+          : "Applied to isolated snapshot branch.";
+        setNotice(msg);
+        pushToast({ kind: "success", title: "Applied to isolated branch", message: msg });
+        setSandboxAction(null);
+        await loadProposalList();
+      } catch (applyErr: unknown) {
+        setError(applyErr instanceof Error ? applyErr.message : "Could not apply to isolated branch");
+      } finally {
+        setApplyBusy(false);
+      }
+      return;
+    }
+
+    setRollbackBusy(true);
+    try {
+      const res = await fixProposalApi.rollback(projectId, proposal.proposalId);
+      setProposal(res.proposal);
+      const msg = `Rolled back isolated branch cleanly to ${res.rollback.baseSha}.`;
+      setNotice(msg);
+      pushToast({ kind: "info", title: "Isolated branch rolled back", message: msg });
+      setSandboxAction(null);
+      await loadProposalList();
+    } catch (rbErr: unknown) {
+      setError(rbErr instanceof Error ? rbErr.message : "Could not roll back isolated branch");
+    } finally {
+      setRollbackBusy(false);
+    }
+  };
+
   const startVerification = async () => {
     if (!proposal || proposal.status !== "APPLIED" || proposal.applicationResult?.status !== "SUCCEEDED") return;
     setVerificationBusy(true);
@@ -296,6 +339,18 @@ export function FixProposalsPage() {
       projectStatus={project?.indexingStatus}
       activeSection="fixes"
     >
+      <ConfirmModal
+        open={sandboxAction !== null}
+        title={sandboxAction === "apply" ? "Apply patch to isolated snapshot branch?" : "Roll back isolated snapshot branch?"}
+        description={sandboxAction === "apply"
+          ? "NEXUS will materialize your indexed project snapshot in an isolated temporary git repository, create a dedicated nexus-fix branch, and commit this patch without altering host workspace files."
+          : "Revert the isolated snapshot branch back to its base indexed revision and restore original SHA-256 hashes."}
+        confirmLabel={sandboxAction === "apply" ? "Apply to isolated branch" : "Confirm rollback"}
+        tone={sandboxAction === "rollback" ? "danger" : "default"}
+        busy={applyBusy || rollbackBusy}
+        onConfirm={() => void confirmSandboxAction()}
+        onCancel={() => setSandboxAction(null)}
+      />
       <ConfirmModal
         open={pendingDecision !== null}
         title={pendingDecision === "approved" ? "Approve fix proposal?" : "Reject fix proposal?"}
@@ -462,12 +517,32 @@ export function FixProposalsPage() {
                           Export .patch bundle
                         </button>
                       )}
-                      {proposal.status === "APPROVED" && (
-                        <button type="button" disabled title="NEXUS has no writable repository checkout">
-                          Direct apply unavailable
+                      {proposal.status === "APPROVED" && proposal.changes.length > 0 && (
+                        <button
+                          type="button"
+                          className="fix-approve-button"
+                          disabled={applyBusy}
+                          onClick={() => setSandboxAction("apply")}
+                        >
+                          {applyBusy ? "Applying…" : "Apply to isolated branch"}
+                        </button>
+                      )}
+                      {proposal.status === "APPLIED" && proposal.applicationResult?.status === "SUCCEEDED" && (
+                        <button
+                          type="button"
+                          className="fix-reject-button"
+                          disabled={rollbackBusy}
+                          onClick={() => setSandboxAction("rollback")}
+                        >
+                          {rollbackBusy ? "Rolling back…" : "Rollback isolated branch"}
                         </button>
                       )}
                     </div>
+                    {proposal.applicationResult?.repositoryRevision && (
+                      <p className="fix-not-run-note">
+                        Isolated revision: <code>{proposal.applicationResult.repositoryRevision}</code> · Rollback: {proposal.applicationResult.rollbackStatus}
+                      </p>
+                    )}
                     {exportedBundle && (
                       <div className="nx-panel nx-patch-bundle">
                         <strong>Safe Git Branch Workflow ({exportedBundle.branchName})</strong>
@@ -495,7 +570,7 @@ export function FixProposalsPage() {
                   <section className="fix-section verification-panel">
                     <div className="fix-section-heading"><span>05</span><h3>Automated verification</h3></div>
                     <p className="fix-not-run-note">
-                      Verification requires a successfully applied patch, an identified repository revision, and an isolated execution sandbox. NEXUS currently has no writable repository checkout or sandbox; it will not execute project scripts on the API host.
+                      Verification runs non-executing syntax/AST checks (`build`) and deterministic static security rescanning (`lint`) inside the isolated snapshot git worktree. Untrusted repository scripts are never executed on the API host without an isolated container runtime.
                     </p>
                     <button
                       type="button"
@@ -503,7 +578,7 @@ export function FixProposalsPage() {
                       disabled={verificationBusy || proposal.status !== "APPLIED" || proposal.applicationResult?.status !== "SUCCEEDED"}
                       onClick={() => void startVerification()}
                     >
-                      {verificationBusy ? "Starting…" : "Verify applied change"}
+                      {verificationBusy ? "Running verification…" : "Verify applied change"}
                     </button>
                     {verificationRuns.length === 0 ? (
                       <div className="fix-empty-note">No verification attempts recorded for this proposal.</div>
@@ -536,7 +611,7 @@ export function FixProposalsPage() {
                       </div>
                     )}
                   </section>
-                  <div className="fix-footer-note">NEXUS stores indexed snapshots and has no writable repository checkout. Approval records a human decision only; application and rollback are unavailable and no source is changed.</div>
+                  <div className="fix-footer-note">NEXUS applies approved patches only inside an isolated temporary git branch built from indexed snapshots; original workspace files remain untouched, and isolated verification skips untrusted repo scripts unless a container runtime is configured.</div>
                 </>
               )}
             </section>

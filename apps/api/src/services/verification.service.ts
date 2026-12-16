@@ -5,6 +5,7 @@ import { emitVerificationProgress } from "../realtime/mission-socket.js";
 import { redactSecrets } from "../utils/repository-input.js";
 import { AppError } from "../utils/app-error.js";
 import { getOwnedProject } from "./project.service.js";
+import { verifyIsolatedWorktreeChanges } from "./snapshot-sandbox.service.js";
 
 const sandboxUnavailableReason =
   "No isolated verification sandbox is configured. No project commands or repository code were executed.";
@@ -71,6 +72,34 @@ export const startVerification = async (
     throw new AppError(409, "Verification requires a successfully applied patch and recorded repository revision.", "FIX_NOT_APPLIED");
   }
   const startedAt = new Date();
+  let checks: ReturnType<typeof safeUnexecutedChecks> = safeUnexecutedChecks();
+  let failureReason: string | undefined = sandboxUnavailableReason;
+  let durationMs = 0;
+
+  if (repositoryRevision.startsWith("nexus-fix/") && proposal.changes.length > 0) {
+    const isolated = await verifyIsolatedWorktreeChanges({
+      projectId,
+      proposalId,
+      changes: proposal.changes.map((c) => ({
+        filePath: c.filePath,
+        language: c.language,
+        originalContent: c.originalContent,
+        proposedContent: c.proposedContent,
+        originalHash: c.originalHash,
+        proposedHash: c.proposedHash,
+        patch: c.patch
+      })),
+      sanitize: sanitizeOutputSummary
+    });
+    if (isolated.worktreeFound && isolated.checks.length > 0) {
+      checks = isolated.checks as typeof checks;
+      failureReason = isolated.checks.some((c) => c.status !== "PASSED") ? isolated.summaryNote : undefined;
+      durationMs = isolated.checks.reduce((acc, c) => acc + c.durationMs, 0);
+    }
+  }
+
+  const finalStatus = classifyVerificationResults(checks);
+  const completedAt = new Date();
   const run = await VerificationRun.create({
     verificationId: randomUUID(),
     projectId,
@@ -79,17 +108,17 @@ export const startVerification = async (
     ...(proposal.missionId ? { missionId: proposal.missionId } : {}),
     repositoryRevision,
     expectedRevision: proposal.targetRevision,
-    checks: safeUnexecutedChecks(),
-    status: classifyVerificationResults(safeUnexecutedChecks()),
-    failureReason: sandboxUnavailableReason,
+    checks,
+    status: finalStatus,
+    ...(failureReason ? { failureReason } : {}),
     startedAt,
-    completedAt: new Date(),
-    durationMs: 0
+    completedAt,
+    durationMs
   });
   emitVerificationProgress({
     verificationId: run.verificationId,
     status: run.status,
-    message: "Verification is partial: sandbox unavailable; no checks were executed.",
+    message: failureReason ?? `Verification finished with status ${run.status}.`,
     createdAt: run.completedAt!.toISOString()
   });
   return run;

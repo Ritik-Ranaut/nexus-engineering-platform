@@ -497,6 +497,7 @@ export interface FixProposal {
     attemptedBy?: string;
     attemptedAt?: string;
     message?: string;
+    repositoryRevision?: string;
     filesApplied: string[];
     filesNotApplied: string[];
     rollbackStatus: "NOT_AVAILABLE" | "NOT_REQUESTED" | "SUCCEEDED" | "FAILED";
@@ -1243,12 +1244,35 @@ export const fixProposalApi = {
     );
     return result.data.proposal;
   },
-  async apply(projectId: string, proposalId: string): Promise<FixProposal> {
-    const result = await request<ApiResponse<{ proposal: FixProposal }>>(
+  async apply(
+    projectId: string,
+    proposalId: string,
+    mode: "host_direct" | "isolated_branch" = "isolated_branch"
+  ): Promise<{
+    proposal: FixProposal;
+    worktree?: { branchName: string; commitSha: string; baseSha: string; repositoryRevision: string };
+  }> {
+    const result = await request<ApiResponse<{
+      proposal: FixProposal;
+      worktree?: { branchName: string; commitSha: string; baseSha: string; repositoryRevision: string };
+    }>>(
       `/api/projects/${encodeURIComponent(projectId)}/fix-proposals/${encodeURIComponent(proposalId)}/apply`,
+      { method: "POST", body: JSON.stringify({ mode }) }
+    );
+    return result.data;
+  },
+  async rollback(projectId: string, proposalId: string): Promise<{
+    proposal: FixProposal;
+    rollback: { restoredFiles: string[]; baseSha: string; worktreePresent: boolean };
+  }> {
+    const result = await request<ApiResponse<{
+      proposal: FixProposal;
+      rollback: { restoredFiles: string[]; baseSha: string; worktreePresent: boolean };
+    }>>(
+      `/api/projects/${encodeURIComponent(projectId)}/fix-proposals/${encodeURIComponent(proposalId)}/rollback`,
       { method: "POST", body: JSON.stringify({}) }
     );
-    return result.data.proposal;
+    return result.data;
   },
   async listVerifications(projectId: string, proposalId: string): Promise<VerificationRun[]> {
     const result = await request<ApiResponse<{ runs: VerificationRun[] }>>(

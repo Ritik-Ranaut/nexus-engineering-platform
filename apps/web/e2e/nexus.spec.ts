@@ -194,6 +194,19 @@ test.describe("NEXUS End-to-End UI & Responsive Suite", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Approve proposal" }).click();
     await expect(page.locator(".verification-step-done", { hasText: "FIX APPROVED" })).toBeVisible();
 
+    // Phase 6 & 8: Apply to isolated branch -> Verify syntax & security -> Rollback cleanly
+    await page.getByRole("button", { name: "Apply to isolated branch" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Apply to isolated branch" }).click();
+    await expect(page.locator(".verification-step-done", { hasText: "FIX APPLIED" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Verify applied change" }).click();
+    await expect(page.locator(".verification-run").first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(".verification-run").first().locator(".verification-check-passed")).toHaveCount(2);
+
+    await page.getByRole("button", { name: "Rollback isolated branch" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Confirm rollback" }).click();
+    await expect(page.getByText(/Rollback: SUCCEEDED/i)).toBeVisible();
+
     // 6. Reports + Delete Report Modal
     await page.getByRole("link", { name: /Reports/i }).first().click();
     await expect(page).toHaveURL(/\/reports$/);

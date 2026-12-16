@@ -10,6 +10,10 @@ import { ProjectFile } from "../models/project-file.model.js";
 import { redactSecrets } from "../utils/repository-input.js";
 import { generateText } from "./ai.service.js";
 import { getOwnedProject } from "./project.service.js";
+import {
+  applyProposalToIsolatedWorktree,
+  rollbackIsolatedWorktreeProposal
+} from "./snapshot-sandbox.service.js";
 import { retrieveProjectContext } from "./vector-retriever.service.js";
 import { AppError } from "../utils/app-error.js";
 
@@ -703,7 +707,8 @@ export const decideFixProposal = async (
 export const applyApprovedFixProposal = async (
   projectId: string,
   userId: string,
-  proposalId: string
+  proposalId: string,
+  mode: "host_direct" | "isolated_branch" = "host_direct"
 ) => {
   await getOwnedProject(projectId, userId);
   const proposal = await FixProposal.findOne({ projectId, userId, proposalId });
@@ -767,6 +772,84 @@ export const applyApprovedFixProposal = async (
     await proposal.save();
     throw new AppError(409, "This proposal failed patch integrity validation and cannot be applied.", "FIX_PROPOSAL_INVALID");
   }
+
+  if (mode === "isolated_branch") {
+    const startedAt = new Date();
+    const worktree = await applyProposalToIsolatedWorktree({
+      ownerId: userId,
+      projectId,
+      generation: proposal.targetGeneration,
+      proposalId,
+      changes: proposal.changes.map((c) => ({
+        filePath: c.filePath,
+        language: c.language,
+        originalContent: c.originalContent,
+        proposedContent: c.proposedContent,
+        originalHash: c.originalHash,
+        proposedHash: c.proposedHash,
+        patch: c.patch
+      }))
+    });
+    const completedAt = new Date();
+    const applyMessage = `Applied cleanly to isolated snapshot git branch ${worktree.branchName} (${worktree.commitSha}). Indexed host snapshots remain untouched.`;
+    const updated = await FixProposal.findOneAndUpdate(
+      {
+        _id: proposal._id,
+        projectId,
+        userId,
+        status: "APPROVED",
+        $or: [
+          { "applicationResult.status": "NOT_SUPPORTED", "applicationResult.attemptedAt": { $exists: false } },
+          { "applicationResult.rollbackStatus": "SUCCEEDED" }
+        ]
+      },
+      {
+        $set: {
+          status: "APPLIED",
+          "applicationResult.status": "SUCCEEDED",
+          "applicationResult.attemptedBy": userId,
+          "applicationResult.attemptedAt": completedAt,
+          "applicationResult.message": applyMessage,
+          "applicationResult.repositoryRevision": worktree.repositoryRevision,
+          "applicationResult.filesApplied": worktree.filesApplied,
+          "applicationResult.filesNotApplied": [],
+          "applicationResult.rollbackStatus": "NOT_REQUESTED"
+        },
+        $push: {
+          auditTrail: {
+            $each: [
+              {
+                action: "APPLICATION_STARTED",
+                userId,
+                createdAt: startedAt,
+                message: `Creating isolated snapshot git branch ${worktree.branchName}.`
+              },
+              {
+                action: "APPLICATION_SUCCEEDED",
+                userId,
+                createdAt: completedAt,
+                message: applyMessage
+              }
+            ]
+          }
+        }
+      },
+      { new: true, runValidators: true }
+    );
+    if (!updated) {
+      throw new AppError(409, "Application has already been attempted or the proposal is no longer applicable.", "FIX_PROPOSAL_APPLICATION_ATTEMPTED");
+    }
+    return {
+      proposal: updated,
+      worktree: {
+        branchName: worktree.branchName,
+        commitSha: worktree.commitSha,
+        baseSha: worktree.baseSha,
+        repositoryRevision: worktree.repositoryRevision
+      }
+    };
+  }
+
   const message = "Application is unavailable: NEXUS stores indexed snapshots and has no writable repository checkout. No files were modified.";
   const applicationRecord = await FixProposal.updateOne(
     {
@@ -801,6 +884,78 @@ export const applyApprovedFixProposal = async (
     throw new AppError(409, "Application has already been attempted or the proposal is no longer applicable.", "FIX_PROPOSAL_APPLICATION_ATTEMPTED");
   }
   throw new AppError(409, message, "REPOSITORY_WRITE_UNAVAILABLE");
+};
+
+export const rollbackAppliedFixProposal = async (
+  projectId: string,
+  userId: string,
+  proposalId: string
+) => {
+  await getOwnedProject(projectId, userId);
+  const proposal = await FixProposal.findOne({ projectId, userId, proposalId });
+  if (!proposal) throw new AppError(404, "Fix proposal not found", "FIX_PROPOSAL_NOT_FOUND");
+  if (
+    proposal.status !== "APPLIED" ||
+    proposal.applicationResult?.status !== "SUCCEEDED" ||
+    !proposal.applicationResult?.repositoryRevision?.startsWith("nexus-fix/")
+  ) {
+    throw new AppError(409, "Only a proposal applied to an isolated snapshot branch can be rolled back.", "FIX_NOT_ROLLBACKABLE");
+  }
+
+  const requestedAt = new Date();
+  const rollback = await rollbackIsolatedWorktreeProposal({
+    projectId,
+    proposalId,
+    changes: proposal.changes.map((c) => ({
+      filePath: c.filePath,
+      language: c.language,
+      originalContent: c.originalContent,
+      proposedContent: c.proposedContent,
+      originalHash: c.originalHash,
+      proposedHash: c.proposedHash,
+      patch: c.patch
+    }))
+  });
+  const completedAt = new Date();
+  const rollbackMsg = `Rolled back isolated snapshot branch cleanly to ${rollback.baseSha} (${rollback.restoredFiles.length} file(s) restored).`;
+  const updated = await FixProposal.findOneAndUpdate(
+    {
+      _id: proposal._id,
+      projectId,
+      userId,
+      status: "APPLIED"
+    },
+    {
+      $set: {
+        status: "APPROVED",
+        "applicationResult.rollbackStatus": "SUCCEEDED",
+        "applicationResult.message": rollbackMsg
+      },
+      $push: {
+        auditTrail: {
+          $each: [
+            {
+              action: "ROLLBACK_REQUESTED",
+              userId,
+              createdAt: requestedAt,
+              message: "Rollback of isolated snapshot branch requested."
+            },
+            {
+              action: "ROLLBACK_SUCCEEDED",
+              userId,
+              createdAt: completedAt,
+              message: rollbackMsg
+            }
+          ]
+        }
+      }
+    },
+    { new: true, runValidators: true }
+  );
+  if (!updated) {
+    throw new AppError(409, "Proposal is no longer in applied state.", "FIX_NOT_ROLLBACKABLE");
+  }
+  return { proposal: updated, rollback };
 };
 
 export const recordFixProposalReview = async (

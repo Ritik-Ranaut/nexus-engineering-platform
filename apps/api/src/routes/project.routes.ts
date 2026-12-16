@@ -65,7 +65,8 @@ import {
   get as getFixProposal,
   list as listFixProposals,
   validate as validateFixProposal,
-  reviewed as recordFixProposalReview
+  reviewed as recordFixProposalReview,
+  rollback as rollbackFixProposal
 } from "../controllers/fix-proposal.controller.js";
 import {
   analyzeLogs,
@@ -196,6 +197,7 @@ router.post("/:projectId/fix-proposals/:proposalId/validate", validateFixProposa
 router.post("/:projectId/fix-proposals/:proposalId/decision", decideFixProposal);
 router.post("/:projectId/fix-proposals/:proposalId/reviewed", recordFixProposalReview);
 router.post("/:projectId/fix-proposals/:proposalId/apply", applyFixProposal);
+router.post("/:projectId/fix-proposals/:proposalId/rollback", rollbackFixProposal);
 router.get("/:projectId/fix-proposals/:proposalId/export", exportFixProposalPatch);
 router.post("/:projectId/debug/analyze-logs", chatRateLimit, analyzeLogs);
 router.get("/:projectId/testing/summary", testingSummary);

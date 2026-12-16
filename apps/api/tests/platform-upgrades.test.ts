@@ -15,6 +15,9 @@ import { ProjectConversation } from "../src/models/project-conversation.model.js
 import { ProjectMessage } from "../src/models/project-message.model.js";
 import { EngineeringIssue } from "../src/models/engineering-issue.model.js";
 import { FixProposal } from "../src/models/fix-proposal.model.js";
+import { VerificationRun } from "../src/models/verification-run.model.js";
+import { createHash } from "node:crypto";
+import { createTwoFilesPatch } from "diff";
 import { embedChunks } from "../src/services/embedding.service.js";
 import { aiProvider } from "../src/services/ai-provider.js";
 import { extractZipArchiveFiles } from "../src/services/zip-import.service.js";
@@ -106,7 +109,8 @@ afterEach(async () => {
     ProjectConversation.deleteMany({}),
     ProjectMessage.deleteMany({}),
     EngineeringIssue.deleteMany({}),
-    FixProposal.deleteMany({})
+    FixProposal.deleteMany({}),
+    VerificationRun.deleteMany({})
   ]);
   vi.unstubAllGlobals();
   vi.mocked(embedChunks).mockClear();
@@ -386,5 +390,134 @@ describe("NEXUS platform upgrades", () => {
       .get(`/api/projects/${projectId}/github/compare?commitSha=2222222222222222222222222222222222222222`)
       .expect(200);
     expect(compare.body.data.impactedDependents).toEqual(["src/app.ts"]);
+  });
+
+  it("applies approved proposals to an isolated git branch, runs AST/static verification, and supports rollback", async () => {
+    const owner = await registerAgent(`sandbox-${crypto.randomUUID()}@example.com`);
+    const me = await owner.get("/api/auth/me").expect(200);
+    const ownerId = me.body.data.user.id as string;
+    const created = await owner.post("/api/projects").send({ name: "Sandbox Project" }).expect(201);
+    const projectId = created.body.data.project.id as string;
+
+    const originalCode = "export function parseInput(raw: string) {\n  return eval(raw);\n}\n";
+    const fixedCode = "export function parseInput(raw: string) {\n  return JSON.parse(raw);\n}\n";
+    await owner.post(`/api/projects/${projectId}/index`).send({
+      files: [{ path: "src/parser.ts", content: originalCode }]
+    }).expect(200);
+
+    const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+    const proposalId = crypto.randomUUID();
+    const patch = createTwoFilesPatch("src/parser.ts", "src/parser.ts", originalCode, fixedCode, "indexed original", "proposed change", { context: 3 });
+
+    await FixProposal.create({
+      proposalId,
+      findingKey: "eval-key",
+      projectId,
+      userId: ownerId,
+      findingId: "eval-finding",
+      runId: "run-1",
+      finding: {
+        title: "Dynamic eval usage",
+        category: "security",
+        severity: "high",
+        description: "eval() executes untrusted strings",
+        recommendation: "Use JSON.parse",
+        evidence: [{ filePath: "src/parser.ts", startLine: 2, endLine: 2, quote: "return eval(raw);" }]
+      },
+      targetGeneration: 1,
+      targetRevision: "gen-1",
+      changes: [{
+        filePath: "src/parser.ts",
+        language: "typescript",
+        originalContent: originalCode,
+        proposedContent: fixedCode,
+        originalHash: sha(originalCode),
+        proposedHash: sha(fixedCode),
+        patch
+      }],
+      status: "APPROVED",
+      validationStatus: "VALID",
+      approvalStatus: "APPROVED"
+    });
+
+    const applied = await owner
+      .post(`/api/projects/${projectId}/fix-proposals/${proposalId}/apply`)
+      .send({ mode: "isolated_branch" })
+      .expect(200);
+
+    expect(applied.body.data.proposal.status).toBe("APPLIED");
+    expect(applied.body.data.worktree.branchName).toContain("nexus-fix/");
+    expect(applied.body.data.proposal.applicationResult.repositoryRevision).toMatch(/^nexus-fix\//);
+    expect((await ProjectFile.findOne({ projectId, filePath: "src/parser.ts" }))?.content).toBe(originalCode);
+
+    const verified = await owner
+      .post(`/api/projects/${projectId}/fix-proposals/${proposalId}/verifications`)
+      .send({})
+      .expect(201);
+
+    const checks = verified.body.data.run.checks as Array<{ checkId: string; status: string }>;
+    expect(checks.find((c) => c.checkId === "build")?.status).toBe("PASSED");
+    expect(checks.find((c) => c.checkId === "lint")?.status).toBe("PASSED");
+    expect(checks.find((c) => c.checkId === "test")?.status).toBe("SKIPPED");
+    expect(verified.body.data.run.status).toBe("PARTIAL");
+
+    const rolledBack = await owner
+      .post(`/api/projects/${projectId}/fix-proposals/${proposalId}/rollback`)
+      .send({})
+      .expect(200);
+
+    expect(rolledBack.body.data.proposal.status).toBe("APPROVED");
+    expect(rolledBack.body.data.proposal.applicationResult.rollbackStatus).toBe("SUCCEEDED");
+    expect(rolledBack.body.data.rollback.restoredFiles).toEqual(["src/parser.ts"]);
+
+    // Verify invalid syntax patch triggers FAILED build check
+    const brokenCode = "export function parseInput(raw: string {\n  return JSON.parse(raw));\n}\n";
+    const brokenProposalId = crypto.randomUUID();
+    const brokenPatch = createTwoFilesPatch("src/parser.ts", "src/parser.ts", originalCode, brokenCode, "indexed original", "proposed change", { context: 3 });
+    await FixProposal.create({
+      proposalId: brokenProposalId,
+      findingKey: "broken-syntax",
+      projectId,
+      userId: ownerId,
+      findingId: "broken-finding",
+      runId: "run-2",
+      finding: {
+        title: "Broken syntax test",
+        category: "code_quality",
+        severity: "low",
+        description: "Broken syntax",
+        recommendation: "Fix syntax",
+        evidence: [{ filePath: "src/parser.ts", startLine: 1, endLine: 1, quote: "export function parseInput" }]
+      },
+      targetGeneration: 1,
+      targetRevision: "gen-1",
+      changes: [{
+        filePath: "src/parser.ts",
+        language: "typescript",
+        originalContent: originalCode,
+        proposedContent: brokenCode,
+        originalHash: sha(originalCode),
+        proposedHash: sha(brokenCode),
+        patch: brokenPatch
+      }],
+      status: "APPROVED",
+      validationStatus: "VALID",
+      approvalStatus: "APPROVED"
+    });
+
+    await owner
+      .post(`/api/projects/${projectId}/fix-proposals/${brokenProposalId}/apply`)
+      .send({ mode: "isolated_branch" })
+      .expect(200);
+
+    const failedVerify = await owner
+      .post(`/api/projects/${projectId}/fix-proposals/${brokenProposalId}/verifications`)
+      .send({})
+      .expect(201);
+
+    expect(failedVerify.body.data.run.status).toBe("FAILED");
+    const failedBuild = (failedVerify.body.data.run.checks as Array<{ checkId: string; status: string }>)
+      .find((c) => c.checkId === "build");
+    expect(failedBuild?.status).toBe("FAILED");
   });
 });

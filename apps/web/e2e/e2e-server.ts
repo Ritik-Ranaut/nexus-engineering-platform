@@ -304,21 +304,32 @@ async function main() {
   await new Promise<void>((resolve) => gatewayServer.listen(webPort, "127.0.0.1", () => resolve()));
   console.log(`[E2E_SERVER_READY] ${originUrl} (api:${apiPort}, ollama:${ollamaPort})`);
 
+  let shuttingDown = false;
   const shutdown = async () => {
-    gatewayServer.closeAllConnections?.();
-    apiServer.closeAllConnections?.();
-    ollamaServer.closeAllConnections?.();
-    await closeMissionSocket();
-    await new Promise<void>((resolve) => gatewayServer.close(() => resolve()));
-    await new Promise<void>((resolve) => apiServer.close(() => resolve()));
-    await new Promise<void>((resolve) => ollamaServer.close(() => resolve()));
-    await mongoose.disconnect();
-    await database.stop();
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => process.exit(0), 1500);
+    forceTimer.unref();
+    try {
+      gatewayServer.closeAllConnections?.();
+      apiServer.closeAllConnections?.();
+      ollamaServer.closeAllConnections?.();
+      await Promise.race([closeMissionSocket(), new Promise((r) => setTimeout(r, 400))]);
+      gatewayServer.close();
+      apiServer.close();
+      ollamaServer.close();
+      await Promise.race([mongoose.disconnect(), new Promise((r) => setTimeout(r, 400))]);
+      await Promise.race([database.stop(), new Promise((r) => setTimeout(r, 600))]);
+    } catch {
+      // Ignore teardown errors
+    }
     process.exit(0);
   };
 
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
+  process.on("SIGHUP", () => void shutdown());
+  process.stdin.on("end", () => void shutdown());
 }
 
 main().catch((error) => {

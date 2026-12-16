@@ -68,6 +68,58 @@ export const normalizeRepositoryPath = (filePath: string): string => {
   return normalized;
 };
 
+export interface GitignoreRule {
+  negated: boolean;
+  directoryOnly: boolean;
+  regex: RegExp;
+}
+
+export const parseGitignoreRules = (content: string): GitignoreRule[] => {
+  const rules: GitignoreRule[] = [];
+  for (const rawLine of content.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    let pattern = trimmed;
+    const negated = pattern.startsWith("!");
+    if (negated) pattern = pattern.slice(1).trim();
+    if (!pattern) continue;
+    const directoryOnly = pattern.endsWith("/");
+    if (directoryOnly) pattern = pattern.slice(0, -1);
+    const anchored = pattern.startsWith("/");
+    if (anchored) pattern = pattern.slice(1);
+    if (!pattern) continue;
+
+    const escaped = pattern
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*\*\//g, "(?:.+/)?")
+      .replace(/\*\*/g, ".*")
+      .replace(/\*/g, "[^/]*")
+      .replace(/\?/g, "[^/]");
+    const hasSlash = pattern.includes("/");
+    const prefix = anchored || hasSlash ? "^" : "(?:^|.*/)";
+    const suffix = directoryOnly ? "(?:/.*)?$" : "(?:$|/.*)";
+    rules.push({
+      negated,
+      directoryOnly,
+      regex: new RegExp(`${prefix}${escaped}${suffix}`, "i")
+    });
+  }
+  return rules;
+};
+
+export const isPathIgnoredByGitignore = (relativePath: string, rules: GitignoreRule[]): boolean => {
+  if (rules.length === 0) return false;
+  const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  if (normalized === ".gitignore") return false;
+  let ignored = false;
+  for (const rule of rules) {
+    if (rule.regex.test(normalized)) {
+      ignored = !rule.negated;
+    }
+  }
+  return ignored;
+};
+
 export const classifyExclusionReason = (filePath: string): string | null => {
   const lowerPath = filePath.toLowerCase();
   const baseName = lowerPath.split("/").at(-1) ?? lowerPath;

@@ -1,10 +1,12 @@
 import express, { Router } from "express";
 import { requireAuth } from "../middleware/auth.middleware.js";
+import { validateObjectIdParams } from "../middleware/validate-params.middleware.js";
 import { chat } from "../controllers/project-chat.controller.js";
 import {
   create as createConversation,
   list as listConversations,
   messages as conversationMessages,
+  remove as deleteConversation,
   sendMessage as sendConversationMessage
 } from "../controllers/project-conversation.controller.js";
 import {
@@ -12,12 +14,17 @@ import {
   create,
   deleteVectors,
   get,
+  githubCompare,
+  githubInsights,
+  githubSync,
   importRepository,
   importZip,
   index,
   list,
   manifest,
+  remove as deleteProjectHandler,
   retryJob,
+  update as updateProjectHandler,
   updateIndex
 } from "../controllers/project.controller.js";
 import { search } from "../controllers/project-search.controller.js";
@@ -53,12 +60,18 @@ import {
   apply as applyFixProposal,
   decide as decideFixProposal,
   diff as getFixProposalDiff,
+  exportPatch as exportFixProposalPatch,
   generate as generateFixProposal,
   get as getFixProposal,
   list as listFixProposals,
   validate as validateFixProposal,
   reviewed as recordFixProposalReview
 } from "../controllers/fix-proposal.controller.js";
+import {
+  analyzeLogs,
+  generateTests,
+  testingSummary
+} from "../controllers/debug-test.controller.js";
 import {
   cancel as cancelVerification,
   get as getVerification,
@@ -121,9 +134,14 @@ const verificationRateLimit = rateLimit({
 });
 
 router.use(requireAuth);
+router.param("projectId", validateObjectIdParams("projectId"));
+router.param("missionId", validateObjectIdParams("missionId"));
+router.param("conversationId", validateObjectIdParams("conversationId"));
 router.post("/", create);
 router.get("/", list);
 router.get("/:projectId", get);
+router.patch("/:projectId", updateProjectHandler);
+router.delete("/:projectId", deleteProjectHandler);
 router.post("/:projectId/import", indexingRateLimit, importRepository);
 router.post(
   "/:projectId/import/zip",
@@ -135,6 +153,9 @@ router.post(
   importZip
 );
 router.post("/:projectId/import/cancel", indexingRateLimit, cancelImport);
+router.get("/:projectId/github/insights", githubInsights);
+router.get("/:projectId/github/compare", githubCompare);
+router.post("/:projectId/github/sync", indexingRateLimit, githubSync);
 router.get("/:projectId/manifest", manifest);
 router.post("/:projectId/jobs/retry", indexingRateLimit, retryJob);
 router.post("/:projectId/index", indexingRateLimit, index);
@@ -153,6 +174,7 @@ router.post("/:projectId/architecture/refresh", refreshArchitecture);
 router.post("/:projectId/chat", chatRateLimit, chat);
 router.get("/:projectId/conversations", listConversations);
 router.post("/:projectId/conversations", createConversation);
+router.delete("/:projectId/conversations/:conversationId", deleteConversation);
 router.get("/:projectId/conversations/:conversationId/messages", conversationMessages);
 router.post("/:projectId/conversations/:conversationId/messages", chatRateLimit, sendConversationMessage);
 router.post("/:projectId/analysis", analysisRateLimit, runAnalysis);
@@ -174,6 +196,10 @@ router.post("/:projectId/fix-proposals/:proposalId/validate", validateFixProposa
 router.post("/:projectId/fix-proposals/:proposalId/decision", decideFixProposal);
 router.post("/:projectId/fix-proposals/:proposalId/reviewed", recordFixProposalReview);
 router.post("/:projectId/fix-proposals/:proposalId/apply", applyFixProposal);
+router.get("/:projectId/fix-proposals/:proposalId/export", exportFixProposalPatch);
+router.post("/:projectId/debug/analyze-logs", chatRateLimit, analyzeLogs);
+router.get("/:projectId/testing/summary", testingSummary);
+router.post("/:projectId/testing/generate", chatRateLimit, generateTests);
 router.post("/:projectId/fix-proposals/:proposalId/verifications", verificationRateLimit, startVerification);
 router.get("/:projectId/fix-proposals/:proposalId/verifications", listVerifications);
 router.get("/:projectId/verifications/:verificationId", getVerification);

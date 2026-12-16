@@ -3,16 +3,20 @@ import { asyncHandler } from "../utils/async-handler.js";
 import {
   createProjectSchema,
   indexFilesSchema,
-  updateFilesSchema
+  updateFilesSchema,
+  updateProjectSchema
 } from "../validators/project.validators.js";
 import {
   createProject,
+  deleteProject,
   deleteProjectVectors,
   getOwnedProject,
   indexProjectFiles,
-  listProjects
+  listProjects,
+  updateProject
 } from "../services/project.service.js";
 import {
+  abortProjectImportController,
   cancelRepositoryImport,
   getProjectManifestAndJob,
   queueAutoAnalysisJob,
@@ -20,7 +24,14 @@ import {
   startRepositoryImport,
   startZipImport
 } from "../services/project-import.service.js";
+import { cancelMissionExecution } from "../services/mission.service.js";
+import {
+  compareProjectGitHubChanges,
+  getProjectGitHubInsights,
+  syncProjectGitHubRepository
+} from "../services/github-intelligence.service.js";
 import { AppError } from "../utils/app-error.js";
+import { z } from "zod";
 
 export const create: RequestHandler = asyncHandler(async (request, response) => {
   const input = createProjectSchema.parse(request.body);
@@ -139,5 +150,60 @@ export const updateIndex: RequestHandler = asyncHandler(async (request, response
 
 export const deleteVectors: RequestHandler = asyncHandler(async (request, response) => {
   const result = await deleteProjectVectors(request.params.projectId, request.user!.id);
+  response.status(200).json({ data: result });
+});
+
+export const update: RequestHandler = asyncHandler(async (request, response) => {
+  const input = updateProjectSchema.parse(request.body);
+  const project = await updateProject(request.params.projectId, request.user!.id, input);
+  response.status(200).json({
+    data: {
+      project: {
+        id: String(project._id),
+        name: project.name,
+        repositoryUrl: project.repositoryUrl,
+        indexingStatus: project.indexingStatus,
+        indexingError: project.indexingError,
+        createdAt: project.createdAt,
+        updatedAt: project.updatedAt
+      }
+    }
+  });
+});
+
+export const remove: RequestHandler = asyncHandler(async (request, response) => {
+  abortProjectImportController(request.params.projectId);
+  const result = await deleteProject(request.params.projectId, request.user!.id);
+  for (const missionId of result.cancelledMissionIds) {
+    cancelMissionExecution(missionId);
+  }
+  response.status(204).end();
+});
+
+export const githubInsights: RequestHandler = asyncHandler(async (request, response) => {
+  const branch = typeof request.query.branch === "string" ? request.query.branch : undefined;
+  const insights = await getProjectGitHubInsights(request.params.projectId, request.user!.id, branch);
+  response.status(200).json({ data: insights });
+});
+
+const githubCompareQuerySchema = z.object({
+  commitSha: z.string().trim().min(7).max(64).optional(),
+  base: z.string().trim().min(1).max(120).optional(),
+  head: z.string().trim().min(1).max(120).optional()
+}).strict();
+
+export const githubCompare: RequestHandler = asyncHandler(async (request, response) => {
+  const query = githubCompareQuerySchema.parse(request.query);
+  const comparison = await compareProjectGitHubChanges(request.params.projectId, request.user!.id, query);
+  response.status(200).json({ data: comparison });
+});
+
+const githubSyncBodySchema = z.object({
+  branch: z.string().trim().min(1).max(120).optional()
+}).strict();
+
+export const githubSync: RequestHandler = asyncHandler(async (request, response) => {
+  const { branch } = githubSyncBodySchema.parse(request.body ?? {});
+  const result = await syncProjectGitHubRepository(request.params.projectId, request.user!.id, branch);
   response.status(200).json({ data: result });
 });

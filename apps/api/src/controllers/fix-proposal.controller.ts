@@ -97,3 +97,29 @@ export const apply: RequestHandler = asyncHandler(async (request, response) => {
   );
   response.status(200).json({ data: { proposal } });
 });
+
+export const exportPatch: RequestHandler = asyncHandler(async (request, response) => {
+  const diffResult = await getFixProposalDiff(
+    request.params.projectId,
+    request.user!.id,
+    request.params.proposalId
+  );
+  const combinedPatch = diffResult.files.map((file) => file.patch).join("\n");
+  const safeSlug = diffResult.proposalId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16);
+  response.status(200).json({
+    data: {
+      proposalId: diffResult.proposalId,
+      status: diffResult.status,
+      validationStatus: diffResult.validationStatus,
+      branchName: `nexus/fix-${safeSlug}`,
+      applyCommands: [
+        `git checkout -b nexus/fix-${safeSlug}`,
+        `git apply --check nexus-fix-${safeSlug}.patch`,
+        `git apply nexus-fix-${safeSlug}.patch`
+      ],
+      rollbackCommand: `git apply -R nexus-fix-${safeSlug}.patch`,
+      patchFileName: `nexus-fix-${safeSlug}.patch`,
+      patch: combinedPatch
+    }
+  });
+});

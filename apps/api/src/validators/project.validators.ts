@@ -27,6 +27,29 @@ export const createProjectSchema = z.object({
   }
 });
 
+export const updateProjectSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  repositoryUrl: z.string().trim().max(2048).nullable().optional()
+}).strict().superRefine((data, context) => {
+  if (data.name === undefined && data.repositoryUrl === undefined) {
+    context.addIssue({
+      code: "custom",
+      message: "Provide name or repositoryUrl to update"
+    });
+  }
+  if (typeof data.repositoryUrl === "string" && data.repositoryUrl.trim().length > 0) {
+    try {
+      parsePublicGitHubRepositoryUrl(data.repositoryUrl);
+    } catch (error) {
+      context.addIssue({
+        code: "custom",
+        path: ["repositoryUrl"],
+        message: error instanceof Error ? error.message : "Enter a valid public GitHub repository URL"
+      });
+    }
+  }
+});
+
 export const indexFilesSchema = z.object({
   files: z.array(z.object({
     path: z.string().min(1).max(512),

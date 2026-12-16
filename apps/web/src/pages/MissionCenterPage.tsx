@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ProjectNav } from "../components/ProjectNav";
+import { WorkspaceShell } from "../components/WorkspaceShell";
 import { io, type Socket } from "socket.io-client";
 import {
   ApiError,
@@ -125,19 +125,24 @@ export function MissionCenterPage() {
       void refreshSelected();
     });
     if (socket.connected) subscribe();
-    const polling = window.setInterval(() => {
-      if (active && selectedMission && activeStatuses.includes(selectedMission.status)) {
-        void refreshSelected().catch(() => undefined);
-      }
-    }, 5_000);
     return () => {
       active = false;
-      window.clearInterval(polling);
       socket.emit("mission:unsubscribe", selectedId);
       socket.disconnect();
       if (socketRef.current === socket) socketRef.current = null;
     };
-  }, [selectedId, refreshSelected, selectedMission?.status]);
+  }, [selectedId, refreshSelected]);
+
+  const isSelectedMissionActive = Boolean(
+    selectedMission && activeStatuses.includes(selectedMission.status)
+  );
+  useEffect(() => {
+    if (!selectedId || !isSelectedMissionActive) return;
+    const polling = window.setInterval(() => {
+      void refreshSelected().catch(() => undefined);
+    }, 5_000);
+    return () => window.clearInterval(polling);
+  }, [selectedId, isSelectedMissionActive, refreshSelected]);
 
   const sortedEvents = useMemo(() => selectedMission?.progress.events
     ? [...selectedMission.progress.events].sort((a, b) =>
@@ -191,12 +196,13 @@ export function MissionCenterPage() {
   };
 
   return (
-    <main className="mission-shell">
-      <header className="workspace-header mission-header">
-        <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
-        <div className="chat-project-title"><span className="project-header-dot" /><span>{project?.name ?? (loading ? "Loading project…" : "Mission Center")}</span></div>
-        <ProjectNav projectId={projectId} active="missions" />
-      </header>
+    <WorkspaceShell
+      projectId={projectId}
+      projectName={project?.name}
+      projectStatus={project?.indexingStatus}
+      activeSection="missions"
+    >
+      <div className="mission-shell">
       <section className="mission-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> MISSION CONTROL <span className={`realtime-indicator${socketConnected ? " realtime-connected" : ""}`}><i />{socketConnected ? "LIVE" : "RECONNECTING"}</span></div>
         <div className="mission-page-title">
@@ -382,6 +388,7 @@ export function MissionCenterPage() {
           </section>
         </div>
       </section>
-    </main>
+      </div>
+    </WorkspaceShell>
   );
 }

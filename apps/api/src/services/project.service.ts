@@ -6,6 +6,16 @@ import { ProjectFile } from "../models/project-file.model.js";
 import { ProjectArchitecture } from "../models/project-architecture.model.js";
 import { ImportManifest } from "../models/import-manifest.model.js";
 import { AnalysisJob } from "../models/analysis-job.model.js";
+import { AnalysisRun } from "../models/analysis-run.model.js";
+import { AIRequest } from "../models/ai-request.model.js";
+import { EngineeringIssue } from "../models/engineering-issue.model.js";
+import { EngineeringReport } from "../models/engineering-report.model.js";
+import { FixProposal } from "../models/fix-proposal.model.js";
+import { Mission } from "../models/mission.model.js";
+import { MissionTask } from "../models/mission-task.model.js";
+import { ProjectConversation } from "../models/project-conversation.model.js";
+import { ProjectMessage } from "../models/project-message.model.js";
+import { VerificationRun } from "../models/verification-run.model.js";
 import { AppError } from "../utils/app-error.js";
 import {
   classifyExclusionReason,
@@ -547,4 +557,59 @@ export const deleteProjectVectors = async (projectId: string, ownerId: string) =
     ImportManifest.deleteMany({ ownerId, projectId })
   ]);
   return { vectorsDeleted: chunksDeleted.deletedCount };
+};
+
+export const updateProject = async (
+  projectId: string,
+  ownerId: string,
+  input: { name?: string; repositoryUrl?: string | null }
+) => {
+  const project = await getOwnedProject(projectId, ownerId);
+  if (input.name !== undefined) {
+    project.name = input.name.trim();
+  }
+  if (input.repositoryUrl !== undefined) {
+    if (input.repositoryUrl === null || input.repositoryUrl.trim() === "") {
+      project.repositoryUrl = undefined;
+    } else {
+      project.repositoryUrl = canonicalGitHubRepositoryUrl(input.repositoryUrl);
+      if (project.indexingStatus === "empty") {
+        project.indexingStatus = "pending";
+      }
+    }
+  }
+  await project.save();
+  return project;
+};
+
+export const deleteProject = async (projectId: string, ownerId: string) => {
+  const project = await getOwnedProject(projectId, ownerId);
+  const activeMissions = await Mission.find({
+    projectId: project._id,
+    userId: ownerId,
+    status: { $in: ["CREATED", "PLANNING", "RUNNING"] }
+  }).select("_id").lean();
+
+  await Promise.all([
+    CodeChunk.deleteMany({ ownerId, projectId }),
+    ProjectFile.deleteMany({ ownerId, projectId }),
+    ProjectArchitecture.deleteMany({ ownerId, projectId }),
+    ImportManifest.deleteMany({ ownerId, projectId }),
+    AnalysisJob.deleteMany({ ownerId, projectId }),
+    AIRequest.deleteMany({ ownerId, projectId: project._id }),
+    AnalysisRun.deleteMany({ ownerId, projectId: project._id }),
+    EngineeringIssue.deleteMany({ ownerId, projectId: project._id }),
+    EngineeringReport.deleteMany({ userId: ownerId, projectId: project._id }),
+    FixProposal.deleteMany({ userId: ownerId, projectId: project._id }),
+    Mission.deleteMany({ userId: ownerId, projectId: project._id }),
+    MissionTask.deleteMany({ userId: ownerId, projectId: project._id }),
+    ProjectConversation.deleteMany({ ownerId, projectId }),
+    ProjectMessage.deleteMany({ ownerId, projectId }),
+    VerificationRun.deleteMany({ userId: ownerId, projectId: project._id })
+  ]);
+  await Project.deleteOne({ _id: project._id, ownerId });
+  return {
+    deletedProjectId: String(project._id),
+    cancelledMissionIds: activeMissions.map((m) => String(m._id))
+  };
 };

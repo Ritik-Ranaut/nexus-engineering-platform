@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ProjectNav } from "../components/ProjectNav";
+import { WorkspaceShell } from "../components/WorkspaceShell";
 import {
   ApiError,
   projectApi,
@@ -61,6 +61,14 @@ export function ArchitectureExplorerPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragRef = useRef<{ active: boolean; startX: number; startY: number; origX: number; origY: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0
+  });
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 220);
@@ -188,12 +196,13 @@ export function ArchitectureExplorerPage() {
   const connectedCount = selectedNode?.relationships.length ?? 0;
 
   return (
-    <main className="architecture-shell">
-      <header className="workspace-header explorer-header">
-        <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
-        <div className="explorer-project-title"><span className="project-header-dot" />{project?.name ?? "Architecture Explorer"}</div>
-        <ProjectNav projectId={projectId} active="architecture" />
-      </header>
+    <WorkspaceShell
+      projectId={projectId}
+      projectName={project?.name}
+      projectStatus={project?.indexingStatus}
+      activeSection="architecture"
+    >
+      <div className="architecture-shell">
       <section className="architecture-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> CODEBASE INTELLIGENCE · STATIC RELATIONSHIPS</div>
         <div className="architecture-title-row">
@@ -222,6 +231,7 @@ export function ArchitectureExplorerPage() {
             <button type="button" onClick={() => setZoom((value) => Math.max(.55, value - .15))} aria-label="Zoom out">−</button>
             <span>{Math.round(zoom * 100)}%</span>
             <button type="button" onClick={() => setZoom((value) => Math.min(1.6, value + .15))} aria-label="Zoom in">+</button>
+            <button type="button" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }} aria-label="Reset pan and zoom">Reset</button>
           </div>
         </div>
         <div className="architecture-view-tabs" role="tablist" aria-label="Architecture layer">
@@ -302,12 +312,29 @@ export function ArchitectureExplorerPage() {
               </div>
             )}
             <div className="architecture-workspace">
-              <div className="architecture-canvas-scroll" aria-label="Interactive architecture graph">
+              <div
+                className="architecture-canvas-scroll"
+                aria-label="Interactive architecture graph"
+                onMouseDown={(e) => {
+                  if ((e.target as HTMLElement).closest(".architecture-node")) return;
+                  dragRef.current = { active: true, startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
+                }}
+                onMouseMove={(e) => {
+                  if (!dragRef.current.active) return;
+                  setPan({
+                    x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
+                    y: dragRef.current.origY + (e.clientY - dragRef.current.startY)
+                  });
+                }}
+                onMouseUp={() => { dragRef.current.active = false; }}
+                onMouseLeave={() => { dragRef.current.active = false; }}
+              >
                 <svg
                   className="architecture-canvas"
                   width={graphDimensions.width * zoom}
                   height={graphDimensions.height * zoom}
                   viewBox={`0 0 ${graphDimensions.width} ${graphDimensions.height}`}
+                  style={{ transform: `translate(${pan.x}px, ${pan.y}px)` }}
                   role="img"
                   aria-label="Architecture relationship graph"
                 >
@@ -413,9 +440,59 @@ export function ArchitectureExplorerPage() {
                 )}
               </aside>
             </div>
+
+            {graph.summary && (
+              <div className="nx-two-col-grid nx-arch-insights">
+                <section className="nx-panel">
+                  <div className="nx-panel-header"><h2>Frontend → Backend API Mappings ({graph.summary.apiMappings?.length ?? 0})</h2></div>
+                  {!graph.summary.apiMappings?.length ? (
+                    <p className="nx-empty-inline">No frontend-to-backend API route matches detected.</p>
+                  ) : (
+                    <ul className="nx-compact-list">
+                      {graph.summary.apiMappings.slice(0, 15).map((m, idx) => (
+                        <li key={idx}>
+                          <div>
+                            <strong>{m.method} {m.path}</strong>
+                            <small>{m.clientFile}:{m.clientLine} → {m.serverFile}:{m.serverLine}</small>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section className="nx-panel">
+                  <div className="nx-panel-header"><h2>Database Models &amp; AI Services</h2></div>
+                  <div className="nx-stack-details">
+                    <span className="card-overline">MODELS ({graph.summary.databaseMappings?.length ?? graph.summary.databaseModels?.length ?? 0})</span>
+                    {!graph.summary.databaseMappings?.length ? (
+                      <p className="nx-empty-inline">No database models mapped.</p>
+                    ) : (
+                      <ul className="nx-compact-list">
+                        {graph.summary.databaseMappings.slice(0, 10).map((db) => (
+                          <li key={`${db.modelFile}-${db.modelName}`}>
+                            <div>
+                              <strong>{db.modelName} ({db.kind})</strong>
+                              <small>{db.modelFile} · {db.consumerFiles.length} importing module(s)</small>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <span className="card-overline">DISCONNECTED MODULES ({graph.summary.disconnectedNodes?.length ?? 0})</span>
+                    {graph.summary.disconnectedNodes?.length ? (
+                      <p className="nx-subtitle">{graph.summary.disconnectedNodes.slice(0, 8).join(", ")}</p>
+                    ) : (
+                      <p className="nx-empty-inline">No disconnected modules detected.</p>
+                    )}
+                  </div>
+                </section>
+              </div>
+            )}
           </>
         )}
       </section>
-    </main>
+      </div>
+    </WorkspaceShell>
   );
 }

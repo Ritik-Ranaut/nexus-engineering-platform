@@ -148,3 +148,18 @@ export const getRecentConversationHistory = async (
     content: message.content
   }));
 };
+
+export const deleteProjectConversation = async (
+  projectId: string,
+  ownerId: string,
+  conversationId: string
+) => {
+  await getOwnedProject(projectId, ownerId);
+  const deleted = await ProjectConversation.deleteOne(
+    conversationFilter(conversationId, projectId, ownerId)
+  );
+  if (deleted.deletedCount !== 1) {
+    throw new AppError(404, "Conversation not found", "CONVERSATION_NOT_FOUND");
+  }
+  await ProjectMessage.deleteMany({ projectId, ownerId, conversationId });
+};

@@ -5,6 +5,7 @@ import {
 } from "../validators/project.validators.js";
 import {
   createProjectConversation,
+  deleteProjectConversation,
   getOwnedProjectConversation,
   getProjectConversationMessages,
   getRecentConversationHistory,
@@ -46,6 +47,15 @@ export const messages: RequestHandler = asyncHandler(async (request, response) =
     request.params.conversationId
   );
   response.status(200).json({ data: { messages: result } });
+});
+
+export const remove: RequestHandler = asyncHandler(async (request, response) => {
+  await deleteProjectConversation(
+    request.params.projectId,
+    request.user!.id,
+    request.params.conversationId
+  );
+  response.status(204).end();
 });
 
 export const sendMessage: RequestHandler = asyncHandler(async (request, response) => {

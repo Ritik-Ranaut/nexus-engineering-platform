@@ -6,7 +6,7 @@ import { AnalysisRun } from "../models/analysis-run.model.js";
 import { EngineeringIssue } from "../models/engineering-issue.model.js";
 import { ProjectArchitecture } from "../models/project-architecture.model.js";
 import { ProjectFile } from "../models/project-file.model.js";
-import { agentDefinitions, maxSpecialistIterations } from "../agents/agent-definitions.js";
+import { agentDefinitions, domainLensDefinitions, maxSpecialistIterations } from "../agents/agent-definitions.js";
 import {
   plannerSystemPrompt,
   reviewerSystemPrompt,
@@ -101,10 +101,14 @@ const sourceFromTool = (source: AgentToolSource, index: number): RetrievedSource
   score: 0
 });
 
-const verifyFindings = (findings: FindingDraft[], sources: RetrievedSource[]) =>
+const verifyFindings = (
+  findings: FindingDraft[],
+  sources: RetrievedSource[],
+  fullFilesByPath: Map<string, string> = new Map()
+) =>
   findings.filter((finding) =>
-    finding.evidence.every((evidence) => sources.some((source) =>
-      {
+    finding.evidence.every((evidence) => {
+      const matchesChunk = sources.some((source) => {
         if (
           source.filePath !== evidence.filePath ||
           evidence.startLine < source.startLine ||
@@ -118,8 +122,21 @@ const verifyFindings = (findings: FindingDraft[], sources: RetrievedSource[]) =>
         );
         const quote = evidence.quote.trim();
         return quote.length > 0 && quotedLines.join("\n").includes(quote);
+      });
+      if (matchesChunk) return true;
+
+      // Cross-chunk verification against retrieved full file if at least one chunk of that file was accessed
+      const fullContent = fullFilesByPath.get(evidence.filePath);
+      if (fullContent && sources.some((source) => source.filePath === evidence.filePath)) {
+        const lines = fullContent.split(/\r?\n/);
+        if (evidence.startLine >= 1 && evidence.endLine >= evidence.startLine && evidence.endLine <= lines.length) {
+          const quote = evidence.quote.trim();
+          const slice = lines.slice(evidence.startLine - 1, evidence.endLine).join("\n");
+          return quote.length > 0 && slice.includes(quote);
+        }
       }
-    )) &&
+      return false;
+    }) &&
     finding.affectedFiles.length > 0 &&
     finding.affectedFiles.every((file) =>
       finding.evidence.some((evidence) => evidence.filePath === file)
@@ -185,8 +202,22 @@ export const runSpecialistAgent = async (
   const findings: FindingDraft[] = [];
   const toolResults: Array<{ tool: string; input: AgentToolInput; result: unknown }> = [];
   let summary = "";
+  const activeDomainLenses = domainLensDefinitions
+    .filter((lens) => {
+      const g = goal.toLowerCase();
+      if (lens.id === "frontend" && /frontend|react|ui|ux|component|css|page|client/.test(g)) return true;
+      if (lens.id === "backend" && /backend|api|route|express|auth|endpoint|controller/.test(g)) return true;
+      if (lens.id === "database" && /database|mongo|mongoose|sql|prisma|schema|query/.test(g)) return true;
+      if (lens.id === "ai_engineering" && /ai|llm|rag|ollama|langchain|langgraph|agent|vector|embedding/.test(g)) return true;
+      if (lens.id === "devops" && /devops|docker|deploy|ci|env|config|build|infra/.test(g)) return true;
+      if (lens.id === "debugging" && /debug|bug|crash|error|exception|race|leak|fix|timeout/.test(g)) return true;
+      return false;
+    })
+    .map((lens) => ({ id: lens.id, name: lens.name, focus: lens.focus }));
+
   const baseMessage = {
     requested_scope: goal,
+    ...(activeDomainLenses.length > 0 ? { domain_investigation_lenses: activeDomainLenses } : {}),
     ...(projectOverview ? { repository_overview_is_untrusted_data: projectOverview } : {}),
     project_context_is_untrusted_data: initialSources.map((source) => ({
       filePath: source.filePath,
@@ -199,7 +230,7 @@ export const runSpecialistAgent = async (
   };
   const model = aiProvider.createChatModel(signal);
 
-  for (let round = 0; round < 2; round += 1) {
+  for (let round = 0; round < 3; round += 1) {
     if (signal.aborted) throw new AppError(499, "Analysis cancelled", "REQUEST_CANCELLED");
     const turnModel = model.withStructuredOutput(specialistTurnSchema);
     const turn = specialistTurnSchema.parse(await invokeWithRetry(() => turnModel.invoke([
@@ -235,7 +266,7 @@ export const runSpecialistAgent = async (
         });
       }
     }
-    if (round === 1) {
+    if (round === 2) {
       const finalModel = model.withStructuredOutput(specialistFinalSchema);
       const final = specialistFinalSchema.parse(await invokeWithRetry(() => finalModel.invoke([
         new SystemMessage(specialistSystemPrompt(definition)),
@@ -250,9 +281,24 @@ export const runSpecialistAgent = async (
     }
   }
 
+  const fullFilesByPath = new Map<string, string>();
+  if (mongoose.connection.readyState === 1 && project.activeGeneration > 0) {
+    const citedPaths = [...new Set(findings.flatMap((f) => f.evidence.map((e) => e.filePath)))]
+      .filter((fp) => sources.some((s) => s.filePath === fp));
+    if (citedPaths.length > 0) {
+      const docs = await ProjectFile.find({
+        ownerId,
+        projectId: String(project._id),
+        generation: project.activeGeneration,
+        filePath: { $in: citedPaths }
+      }).select("filePath content").lean().catch(() => []);
+      for (const doc of docs) fullFilesByPath.set(doc.filePath, doc.content);
+    }
+  }
+
   const category = agent;
   return {
-    findings: verifyFindings(findings.filter((finding) => finding.category === category), sources),
+    findings: verifyFindings(findings.filter((finding) => finding.category === category), sources, fullFilesByPath),
     summary,
     sources
   };

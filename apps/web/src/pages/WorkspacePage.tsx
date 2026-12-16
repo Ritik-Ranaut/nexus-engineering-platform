@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { io } from "socket.io-client";
+import { ConfirmModal } from "../components/ConfirmModal";
+import { WorkspaceShell } from "../components/WorkspaceShell";
 import {
   aiApi,
   ApiError,
@@ -13,13 +15,20 @@ import {
   type SystemHealth
 } from "../api/client";
 import { useAuthStore } from "../state/auth.store";
+import { useToastStore } from "../state/toast.store";
 import {
   githubRepositoryUrlError,
   normalizeGitHubRepositoryUrlInput
 } from "../utils/github-url";
 
 type ImportSourceMode = "github" | "zip" | "files";
-type AIStatus = "Online" | "Connecting" | "Degraded" | "Offline" | "Authentication Required";
+type AIStatus =
+  | "Online"
+  | "Connecting"
+  | "Degraded"
+  | "Offline"
+  | "Authentication Required"
+  | "Configuration Required";
 
 const AI_HEALTH_POLL_MS = 20_000;
 const AI_HEALTH_MAX_BACKOFF_MS = 120_000;
@@ -71,7 +80,8 @@ interface ProjectSummaryData {
 }
 
 export function WorkspacePage() {
-  const { user, logout, loading: authLoading } = useAuthStore();
+  const { user } = useAuthStore();
+  const pushToast = useToastStore((s) => s.push);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [importMode, setImportMode] = useState<ImportSourceMode>("github");
@@ -84,6 +94,10 @@ export function WorkspacePage() {
   const [submitting, setSubmitting] = useState(false);
   const [retryingProjectId, setRetryingProjectId] = useState<string | null>(null);
   const [cancellingProjectId, setCancellingProjectId] = useState<string | null>(null);
+  const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
+  const [deletingProject, setDeletingProject] = useState(false);
+  const [projectToRename, setProjectToRename] = useState<Project | null>(null);
+  const [renamingProject, setRenamingProject] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<AIStatus>("Connecting");
@@ -91,9 +105,14 @@ export function WorkspacePage() {
   const [summaries, setSummaries] = useState<Record<string, ProjectSummaryData>>({});
   const [cardMessages, setCardMessages] = useState<Record<string, { kind: "error" | "success"; text: string }>>({});
   const prevStatusRef = useRef<Record<string, Project["indexingStatus"]>>({});
+  const projectsRef = useRef<Project[]>([]);
+  const summariesRef = useRef<Record<string, ProjectSummaryData>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const directoryInput = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
+
+  projectsRef.current = projects;
+  summariesRef.current = summaries;
 
   const loadProjects = useCallback(async () => {
     setProjectsLoading(true);
@@ -236,7 +255,7 @@ export function WorkspacePage() {
       projectApi.list().then((latestProjects) => {
         setProjects(latestProjects);
         for (const p of latestProjects) {
-          if (importInProgress(p.indexingStatus) || jobInProgress(summaries[p.id]?.job)) {
+          if (importInProgress(p.indexingStatus) || jobInProgress(summariesRef.current[p.id]?.job)) {
             void refreshProjectSummary(p);
           }
         }
@@ -245,14 +264,15 @@ export function WorkspacePage() {
       });
     }, 3000);
     return () => window.clearInterval(intervalId);
-  }, [hasActivePipeline, summaries, refreshProjectSummary]);
+  }, [hasActivePipeline, refreshProjectSummary]);
 
   useEffect(() => {
-    if (activePipelineProjects.length === 0) return;
+    const ids = activePipelineIds ? activePipelineIds.split(",") : [];
+    if (ids.length === 0) return;
     const socket = io({ withCredentials: true, reconnection: true, path: "/socket.io" });
     const subscribe = () => {
-      for (const project of activePipelineProjects) {
-        socket.emit("project:subscribe", project.id);
+      for (const id of ids) {
+        socket.emit("project:subscribe", id);
       }
     };
     socket.on("connect", subscribe);
@@ -271,30 +291,50 @@ export function WorkspacePage() {
       if (event.jobStatus) {
         setSummaries((prev) => {
           const existing = prev[event.projectId];
-          if (!existing) return prev;
+          const baseSummary: ProjectSummaryData = existing ?? {
+            fileCount: 0,
+            languages: [],
+            runsCount: 0,
+            criticalIssues: 0,
+            highIssues: 0,
+            analyzing: event.jobStatus === "ANALYZING",
+            analyzed: false,
+            manifest: null,
+            job: null
+          };
           return {
             ...prev,
             [event.projectId]: {
-              ...existing,
-              job: existing.job
+              ...baseSummary,
+              job: baseSummary.job
                 ? {
-                  ...existing.job,
+                  ...baseSummary.job,
                   status: event.jobStatus!,
-                  progressPercent: event.progressPercent ?? existing.job.progressPercent,
-                  currentStage: event.message ?? existing.job.currentStage
+                  progressPercent: event.progressPercent ?? baseSummary.job.progressPercent,
+                  currentStage: event.message ?? baseSummary.job.currentStage
                 }
-                : null
+                : {
+                  jobId: "live",
+                  sourceType: "github",
+                  generation: 0,
+                  status: event.jobStatus!,
+                  currentStage: event.message ?? "Running",
+                  progressPercent: event.progressPercent ?? 0,
+                  stages: [],
+                  warnings: [],
+                  createdAt: new Date().toISOString()
+                }
             }
           };
         });
       }
       if (event.status === "ready" || event.jobStatus === "COMPLETED" || event.jobStatus === "PARTIALLY_COMPLETED") {
-        const matched = projects.find((item) => item.id === event.projectId);
+        const matched = projectsRef.current.find((item) => item.id === event.projectId);
         if (matched) void refreshProjectSummary({ ...matched, indexingStatus: event.status });
       }
     });
     return () => { void socket.close(); };
-  }, [activePipelineIds]);
+  }, [activePipelineIds, refreshProjectSummary]);
 
   useEffect(() => {
     if (projectName.trim()) return;
@@ -336,7 +376,15 @@ export function WorkspacePage() {
         const providerConnected = health.ollama.connected;
         const status = health.status ?? (online ? "healthy" : providerConnected ? "degraded" : "unavailable");
         if (active) {
-          setAiStatus(status === "healthy" ? "Online" : status === "unavailable" ? "Offline" : "Degraded");
+          setAiStatus(
+            health.healthState === "configuration_required"
+              ? "Configuration Required"
+              : status === "healthy"
+                ? "Online"
+                : status === "unavailable"
+                  ? "Offline"
+                  : "Degraded"
+          );
           failures = status === "healthy" ? 0 : failures + 1;
         }
         if (active && lastStatus !== status) {
@@ -540,27 +588,71 @@ export function WorkspacePage() {
     }
   };
 
-  const handleLogout = async () => {
+  const confirmDeleteProject = async () => {
+    if (!projectToDelete) return;
+    setDeletingProject(true);
     try {
-      await logout();
-    } catch {
-      setError("Could not sign out. Please try again.");
+      await projectApi.remove(projectToDelete.id);
+      setProjects((current) => current.filter((p) => p.id !== projectToDelete.id));
+      pushToast({ kind: "success", title: "Project deleted", message: `${projectToDelete.name} and its indexed artifacts were removed.` });
+      setProjectToDelete(null);
+    } catch (deleteErr) {
+      pushToast({
+        kind: "error",
+        title: "Delete failed",
+        message: deleteErr instanceof ApiError ? deleteErr.message : "Could not delete project"
+      });
+    } finally {
+      setDeletingProject(false);
+    }
+  };
+
+  const confirmRenameProject = async (nextName?: string) => {
+    if (!projectToRename || !nextName) return;
+    setRenamingProject(true);
+    try {
+      const updated = await projectApi.update(projectToRename.id, { name: nextName });
+      setProjects((current) => current.map((p) => (p.id === updated.id ? updated : p)));
+      pushToast({ kind: "success", title: "Project renamed", message: `Updated to ${updated.name}.` });
+      setProjectToRename(null);
+    } catch (renameErr) {
+      pushToast({
+        kind: "error",
+        title: "Rename failed",
+        message: renameErr instanceof ApiError ? renameErr.message : "Could not rename project"
+      });
+    } finally {
+      setRenamingProject(false);
     }
   };
 
   const totalFiles = Object.values(summaries).reduce((acc, s) => acc + s.fileCount, 0);
   const totalAudits = Object.values(summaries).reduce((acc, s) => acc + s.runsCount, 0);
+  const shellHealthTone = aiStatus === "Online" ? "online" : aiStatus === "Offline" ? "offline" : aiStatus === "Connecting" ? "connecting" : "degraded";
 
   return (
-    <main className="workspace">
-      <header className="workspace-header">
-        <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
-        <div className="account-menu">
-          <span className="avatar">{user?.name.slice(0, 1).toUpperCase()}</span>
-          <span className="account-name">{user?.name}</span>
-          <button className="signout-button" onClick={() => void handleLogout()} disabled={authLoading}>Sign out</button>
-        </div>
-      </header>
+    <WorkspaceShell healthLabel={`AI: ${aiStatus}`} healthTone={shellHealthTone}>
+      <ConfirmModal
+        open={projectToDelete !== null}
+        title="Delete project?"
+        description={`This permanently removes "${projectToDelete?.name ?? ""}", including its indexed chunks, findings, reports, conversations, missions, and fix proposals.`}
+        confirmLabel="Delete project"
+        tone="danger"
+        busy={deletingProject}
+        onConfirm={() => void confirmDeleteProject()}
+        onCancel={() => setProjectToDelete(null)}
+      />
+      <ConfirmModal
+        open={projectToRename !== null}
+        title="Rename project"
+        description={`Enter a new display name for "${projectToRename?.name ?? ""}".`}
+        confirmLabel="Save name"
+        inputLabel="Project name"
+        inputPlaceholder={projectToRename?.name ?? ""}
+        busy={renamingProject}
+        onConfirm={(val) => void confirmRenameProject(val)}
+        onCancel={() => setProjectToRename(null)}
+      />
       <section className="workspace-content project-dashboard">
         <div className="workspace-eyebrow"><span className="status-dot" /> ENGINEERING INTELLIGENCE PLATFORM</div>
         <h1>Deep architectural analysis<br /><span>grounded in your code.</span></h1>
@@ -876,16 +968,36 @@ export function WorkspacePage() {
                             </button>
                           </div>
                           <div className="project-action-commands">
-                            <Link className="action-pill primary" to={`/projects/${project.id}/chat`}>Ask AI <span>→</span></Link>
+                            <Link className="action-pill primary" to={`/projects/${project.id}/overview`}>Overview <span>▣</span></Link>
+                            <Link className="action-pill" to={`/projects/${project.id}/chat`}>Ask AI <span>→</span></Link>
                             <Link className="action-pill" to={`/projects/${project.id}/explorer`}>Code <span>⌘</span></Link>
                             <Link className="action-pill" to={`/projects/${project.id}/architecture`}>Graph <span>◇</span></Link>
-                            <Link className="action-pill" to={`/projects/${project.id}/issues`}>Issues <span>↗</span></Link>
+                            <Link className="action-pill" to={`/projects/${project.id}/issues`}>Findings <span>↗</span></Link>
                             <Link className="action-pill" to={`/projects/${project.id}/missions`}>Missions</Link>
                             <Link className="action-pill" to={`/projects/${project.id}/reports`}>Reports <span>▤</span></Link>
                             <Link className="action-pill" to={`/projects/${project.id}/fixes`}>Fixes <span>⌁</span></Link>
+                            <Link className="action-pill" to={`/projects/${project.id}/testing`}>Tests <span>✓</span></Link>
+                            <Link className="action-pill" to={`/projects/${project.id}/debug`}>Logs <span>⌬</span></Link>
                           </div>
                         </>
                       )}
+
+                      <div className="nx-card-manage-row">
+                        <button
+                          type="button"
+                          className="nx-btn-ghost"
+                          onClick={() => setProjectToRename(project)}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          className="nx-btn-ghost nx-btn-ghost-danger"
+                          onClick={() => setProjectToDelete(project)}
+                        >
+                          Delete
+                        </button>
+                      </div>
 
                       {((project.repositoryUrl && ["failed", "cancelled"].includes(project.indexingStatus)) ||
                         (job && ["FAILED", "PARTIALLY_COMPLETED"].includes(job.status))) && (
@@ -920,9 +1032,8 @@ export function WorkspacePage() {
             </div>
           )}
         </section>
-        <div className="workspace-meta"><span>Signed in as <strong>{user?.email}</strong></span><span>Local isolated vector search & memory <i className="status-dot" /></span></div>
+        <div className="workspace-meta"><span>Signed in as <strong>{user?.email}</strong></span><span>Local isolated vector search &amp; memory <i className="status-dot" /></span></div>
       </section>
-      <footer className="workspace-footer"><span>NEXUS<span className="brand-period">.</span></span><span>Engineering Intelligence grounded in your code.</span></footer>
-    </main>
+    </WorkspaceShell>
   );
 }

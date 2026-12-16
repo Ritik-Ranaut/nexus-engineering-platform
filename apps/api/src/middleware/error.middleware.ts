@@ -2,13 +2,29 @@ import type { ErrorRequestHandler, RequestHandler } from "express";
 import mongoose from "mongoose";
 import { ZodError } from "zod";
 import { AppError } from "../utils/app-error.js";
+import { recordRuntimeError } from "../services/monitoring.service.js";
 
 export const notFoundHandler: RequestHandler = (_request, response) => {
   response.status(404).json({ error: { code: "NOT_FOUND", message: "Route not found" } });
 };
 
-export const errorHandler: ErrorRequestHandler = (error, _request, response, _next) => {
+export const errorHandler: ErrorRequestHandler = (error, request, response, _next) => {
+  const route = request.originalUrl || request.path;
+  const requestId = request.requestId;
+
   if (error instanceof AppError) {
+    if (error.statusCode >= 500) {
+      response.locals.errorRecorded = true;
+      recordRuntimeError({
+        requestId,
+        service: error.code.startsWith("AI_") || error.code.startsWith("EMBEDDING") ? "ai" : "api",
+        severity: "high",
+        route,
+        statusCode: error.statusCode,
+        errorCode: error.code,
+        message: error.message
+      });
+    }
     response.status(error.statusCode).json({
       error: { code: error.code, message: error.message }
     });
@@ -46,6 +62,16 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, _ne
     error instanceof mongoose.Error &&
     /MongoServerSelectionError|MongoNetworkError|buffering timed out|not connected/i.test(error.message)
   ) {
+    response.locals.errorRecorded = true;
+    recordRuntimeError({
+      requestId,
+      service: "mongodb",
+      severity: "critical",
+      route,
+      statusCode: 503,
+      errorCode: "DATABASE_UNAVAILABLE",
+      message: error.message
+    });
     response.status(503).json({
       error: { code: "DATABASE_UNAVAILABLE", message: "Database service is temporarily unavailable" }
     });
@@ -58,6 +84,18 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, _ne
       ("name" in error && /MongoServerSelectionError|MongoNetworkError/i.test(String(error.name))))
   ) {
     const isDuplicate = "code" in error && error.code === 11000;
+    if (!isDuplicate) {
+      response.locals.errorRecorded = true;
+      recordRuntimeError({
+        requestId,
+        service: "mongodb",
+        severity: "critical",
+        route,
+        statusCode: 503,
+        errorCode: "DATABASE_UNAVAILABLE",
+        message: "MongoDB network or server selection error"
+      });
+    }
     response.status(isDuplicate ? 409 : 503).json({
       error: isDuplicate
         ? { code: "CONFLICT", message: "A conflicting record already exists" }
@@ -65,6 +103,17 @@ export const errorHandler: ErrorRequestHandler = (error, _request, response, _ne
     });
     return;
   }
-  console.error("Unhandled API error", error);
+  response.locals.errorRecorded = true;
+  recordRuntimeError({
+    requestId,
+    service: "api",
+    severity: "critical",
+    route,
+    statusCode: 500,
+    errorCode: "INTERNAL_ERROR",
+    message: error instanceof Error ? error.message : "An unexpected error occurred",
+    stackSummary: error instanceof Error ? error.stack : undefined
+  });
+  console.error("Unhandled API error", { requestId, errorType: error instanceof Error ? error.name : "UnknownError" });
   response.status(500).json({ error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred" } });
 };

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ProjectNav } from "../components/ProjectNav";
+import { WorkspaceShell } from "../components/WorkspaceShell";
 import {
   ApiError,
   engineeringApi,
@@ -37,6 +37,7 @@ export function EngineeringIssuesPage() {
   const [goal, setGoal] = useState("Review this project for actionable engineering issues.");
   const [categoryFilter, setCategoryFilter] = useState<"all" | EngineeringIssue["agent"]>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | IssueStatus>("all");
+  const [sortBy, setSortBy] = useState<"severity" | "confidence" | "title">("severity");
   const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
@@ -65,7 +66,7 @@ export function EngineeringIssuesPage() {
 
   const filteredIssues = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
-    return issues.filter((issue) => {
+    const list = issues.filter((issue) => {
       if (categoryFilter !== "all" && issue.agent !== categoryFilter) return false;
       if (statusFilter !== "all" && issue.status !== statusFilter) return false;
       if (query) {
@@ -74,7 +75,12 @@ export function EngineeringIssuesPage() {
       }
       return true;
     });
-  }, [issues, categoryFilter, statusFilter, searchTerm]);
+    return [...list].sort((a, b) => {
+      if (sortBy === "confidence") return b.confidence - a.confidence;
+      if (sortBy === "title") return a.title.localeCompare(b.title);
+      return severityOrder.indexOf(a.severity) - severityOrder.indexOf(b.severity) || b.confidence - a.confidence;
+    });
+  }, [issues, categoryFilter, statusFilter, searchTerm, sortBy]);
 
   const groupedIssues = useMemo(() => Object.fromEntries(
     severityOrder.map((severity) => [severity, filteredIssues.filter((issue) => issue.severity === severity)])
@@ -118,12 +124,13 @@ export function EngineeringIssuesPage() {
   };
 
   return (
-    <main className="issues-shell">
-      <header className="workspace-header issues-header">
-        <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
-        <div className="chat-project-title"><span className="project-header-dot" /><span>{project?.name ?? (loading ? "Loading project…" : "Project analysis")}</span></div>
-        <ProjectNav projectId={projectId} active="issues" />
-      </header>
+    <WorkspaceShell
+      projectId={projectId}
+      projectName={project?.name}
+      projectStatus={project?.indexingStatus}
+      activeSection="issues"
+    >
+      <div className="issues-shell">
       <section className="issues-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> ENGINEERING INTELLIGENCE</div>
         <div className="issues-title-row">
@@ -194,6 +201,15 @@ export function EngineeringIssuesPage() {
                 <option value="accepted">Accepted</option>
                 <option value="resolved">Resolved</option>
                 <option value="dismissed">Dismissed</option>
+              </select>
+              <select
+                value={sortBy}
+                onChange={(event) => setSortBy(event.target.value as "severity" | "confidence" | "title")}
+                aria-label="Sort findings"
+              >
+                <option value="severity">Sort: Severity</option>
+                <option value="confidence">Sort: Confidence</option>
+                <option value="title">Sort: Title</option>
               </select>
             </div>
             {filteredIssues.length === 0 ? (
@@ -285,6 +301,7 @@ export function EngineeringIssuesPage() {
           </>
         )}
       </section>
-    </main>
+      </div>
+    </WorkspaceShell>
   );
 }

@@ -3,8 +3,11 @@ import { AppError } from "../utils/app-error.js";
 import {
   classifyExclusionReason,
   decodeRepositoryFileContent,
+  isPathIgnoredByGitignore,
   normalizeRepositoryPath,
+  parseGitignoreRules,
   type DiscoveredRepositoryEntry,
+  type GitignoreRule,
   type RepositoryDiscoveryResult,
   type RepositoryFileInput
 } from "../utils/repository-input.js";
@@ -182,6 +185,21 @@ export const extractZipArchiveFiles = (archiveBuffer: Buffer): RepositoryDiscove
   }
 
   const rootPrefix = detectCommonRootPrefix(rawFileEntries.map((item) => item.safePath));
+  let gitignoreRules: GitignoreRule[] = [];
+  for (const { entry, safePath } of rawFileEntries) {
+    const relativePath = rootPrefix && safePath.startsWith(rootPrefix)
+      ? safePath.slice(rootPrefix.length)
+      : safePath;
+    if (relativePath === ".gitignore" && entry.uncompressedSize <= MAX_FILE_BYTES) {
+      try {
+        const text = decodeRepositoryFileContent(extractEntryBytes(archiveBuffer, entry));
+        if (text) gitignoreRules = parseGitignoreRules(text);
+      } catch {
+        // Ignore malformed .gitignore
+      }
+      break;
+    }
+  }
   const seenPaths = new Set<string>();
   const files: RepositoryFileInput[] = [];
   const manifestEntries: DiscoveredRepositoryEntry[] = [];
@@ -203,7 +221,8 @@ export const extractZipArchiveFiles = (archiveBuffer: Buffer): RepositoryDiscove
     }
     seenPaths.add(relativePath);
 
-    const exclusionReason = classifyExclusionReason(relativePath);
+    const exclusionReason = classifyExclusionReason(relativePath) ??
+      (isPathIgnoredByGitignore(relativePath, gitignoreRules) ? "Excluded by .gitignore rule" : null);
     if (exclusionReason) {
       manifestEntries.push({
         filePath: relativePath,

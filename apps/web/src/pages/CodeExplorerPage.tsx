@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ProjectNav } from "../components/ProjectNav";
+import { WorkspaceShell } from "../components/WorkspaceShell";
 import {
   ApiError,
   projectApi,
@@ -10,7 +10,8 @@ import {
   type ProjectFile,
   type ProjectFileMetadata,
   type ProjectTreeDirectory,
-  type ProjectTreeEntry
+  type ProjectTreeEntry,
+  type SemanticSearchResult
 } from "../api/client";
 
 function TreeEntry({
@@ -65,6 +66,10 @@ export function CodeExplorerPage() {
   const [selectedPath, setSelectedPath] = useState<string | null>(requestedFile);
   const [selectedFile, setSelectedFile] = useState<ProjectFile | null>(null);
   const [search, setSearch] = useState("");
+  const [semanticQuery, setSemanticQuery] = useState("");
+  const [semanticResults, setSemanticResults] = useState<SemanticSearchResult[] | null>(null);
+  const [searchingSemantic, setSearchingSemantic] = useState(false);
+  const [highlightedLine, setHighlightedLine] = useState<number>(requestedLine);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -117,7 +122,8 @@ export function CodeExplorerPage() {
 
   useEffect(() => {
     setSelectedPath(requestedFile);
-  }, [requestedFile]);
+    setHighlightedLine(requestedLine);
+  }, [requestedFile, requestedLine]);
 
   useEffect(() => {
     if (!selectedPath) {
@@ -137,9 +143,9 @@ export function CodeExplorerPage() {
   }, [projectId, selectedPath]);
 
   useEffect(() => {
-    if (!selectedFile || !Number.isInteger(requestedLine) || requestedLine < 1) return;
-    document.getElementById(`source-line-${requestedLine}`)?.scrollIntoView({ block: "center" });
-  }, [requestedLine, selectedFile]);
+    if (!selectedFile || !Number.isInteger(highlightedLine) || highlightedLine < 1) return;
+    document.getElementById(`source-line-${highlightedLine}`)?.scrollIntoView({ block: "center" });
+  }, [highlightedLine, selectedFile]);
 
   const visibleFiles = search.trim() ? searchResults : files;
   const categoryCounts = useMemo(() => {
@@ -148,16 +154,36 @@ export function CodeExplorerPage() {
     return [...counts.entries()].sort((left, right) => left[0].localeCompare(right[0]));
   }, [nodes]);
 
-  const openFile = (filePath: string) => setSelectedPath(filePath);
+  const openFile = (filePath: string, line?: number) => {
+    setSelectedPath(filePath);
+    setHighlightedLine(line ?? 0);
+  };
   const formatCategory = (category: string) => category.replaceAll("_", " ");
 
+  const runSemanticSearch = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const q = semanticQuery.trim();
+    if (!q || searchingSemantic) return;
+    setSearchingSemantic(true);
+    setError(null);
+    try {
+      const results = await projectApi.search(projectId, { query: q, topK: 10 });
+      setSemanticResults(results);
+    } catch (searchErr) {
+      setError(searchErr instanceof ApiError ? searchErr.message : "Semantic search failed");
+    } finally {
+      setSearchingSemantic(false);
+    }
+  };
+
   return (
-    <main className="explorer-shell">
-      <header className="workspace-header explorer-header">
-        <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
-        <div className="explorer-project-title"><span className="project-header-dot" />{project?.name ?? "Code Explorer"}</div>
-        <ProjectNav projectId={projectId} active="explorer" />
-      </header>
+    <WorkspaceShell
+      projectId={projectId}
+      projectName={project?.name}
+      projectStatus={project?.indexingStatus}
+      activeSection="explorer"
+    >
+      <div className="explorer-shell">
       <section className="explorer-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> CODEBASE INTELLIGENCE · STRUCTURAL INDEX</div>
         <div className="explorer-heading">
@@ -190,6 +216,48 @@ export function CodeExplorerPage() {
                 </div>
               ) : <p className="architecture-empty">No relative import relationships were detected in the indexed files.</p>}
             </section>
+            <section className="nx-panel nx-spacer-bottom">
+              <div className="nx-panel-header">
+                <h2>Semantic Vector Search</h2>
+                {semanticResults !== null && (
+                  <button type="button" className="nx-btn-ghost" onClick={() => setSemanticResults(null)}>Clear results</button>
+                )}
+              </div>
+              <form className="nx-semantic-form" onSubmit={(e) => void runSemanticSearch(e)}>
+                <input
+                  value={semanticQuery}
+                  onChange={(e) => setSemanticQuery(e.target.value)}
+                  placeholder="Search by concept or behavior (e.g. 'JWT token validation middleware' or 'rate limiter')…"
+                  aria-label="Semantic vector search query"
+                />
+                <button type="submit" className="nx-btn-primary" disabled={searchingSemantic || !semanticQuery.trim()}>
+                  {searchingSemantic ? "Searching…" : "Semantic Search"}
+                </button>
+              </form>
+              {semanticResults !== null && (
+                semanticResults.length === 0 ? (
+                  <p className="nx-empty-inline">No stored vector chunks matched your query.</p>
+                ) : (
+                  <div className="nx-semantic-results">
+                    {semanticResults.map((chunk) => (
+                      <button
+                        type="button"
+                        key={chunk.id}
+                        className="nx-semantic-hit"
+                        onClick={() => openFile(chunk.filePath, chunk.startLine)}
+                      >
+                        <div className="nx-semantic-hit-head">
+                          <code>{chunk.filePath}:{chunk.startLine}–{chunk.endLine}</code>
+                          <span>{chunk.symbolContext} · score {chunk.score.toFixed(3)}</span>
+                        </div>
+                        <pre><code>{chunk.content.slice(0, 220)}</code></pre>
+                      </button>
+                    ))}
+                  </div>
+                )
+              )}
+            </section>
+
             <section className="code-explorer-layout">
               <aside className="file-browser">
                 <div className="file-browser-heading"><div><span className="card-overline">SOURCE FILES</span><strong>{visibleFiles.length} / {files.length}</strong></div></div>
@@ -232,7 +300,7 @@ export function CodeExplorerPage() {
                     </header>
                     <div className="code-view-body">
                       <pre aria-label={`Source code for ${selectedFile.filePath}`}><code>{selectedFile.content.split(/\r\n|\r|\n/).map((line, index) => (
-                        <span className={`code-line${index + 1 === requestedLine ? " code-line-highlight" : ""}`} id={`source-line-${index + 1}`} key={index}><i>{index + 1}</i><span>{line || " "}</span></span>
+                        <span className={`code-line${index + 1 === highlightedLine ? " code-line-highlight" : ""}`} id={`source-line-${index + 1}`} key={index}><i>{index + 1}</i><span>{line || " "}</span></span>
                       ))}</code></pre>
                     </div>
                     <div className="file-metadata">
@@ -251,6 +319,7 @@ export function CodeExplorerPage() {
           </>
         )}
       </section>
-    </main>
+      </div>
+    </WorkspaceShell>
   );
 }

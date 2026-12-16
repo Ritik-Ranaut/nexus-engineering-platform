@@ -153,6 +153,32 @@ export interface DetectedDatabaseModel {
   line: number;
 }
 
+export interface DetectedEntryPoint {
+  filePath: string;
+  kind: "api_server" | "web_client" | "cli_or_worker" | "python_app" | "go_main";
+}
+
+export interface DetectedApiMapping {
+  method: string;
+  path: string;
+  clientFile: string;
+  clientLine: number;
+  serverFile: string;
+  serverLine: number;
+}
+
+export interface DetectedDatabaseMapping {
+  modelName: string;
+  kind: string;
+  modelFile: string;
+  consumerFiles: string[];
+}
+
+export interface DetectedAiIntegration {
+  filePath: string;
+  providers: string[];
+}
+
 export interface DetectedProjectStack {
   languages: string[];
   frameworks: string[];
@@ -163,6 +189,8 @@ export interface DetectedProjectStack {
   apiEndpoints: DetectedApiEndpoint[];
   apiCalls: DetectedApiCall[];
   databaseModels: DetectedDatabaseModel[];
+  entryPoints: DetectedEntryPoint[];
+  aiIntegrations: DetectedAiIntegration[];
 }
 
 const frameworkDetectors: Array<[string, RegExp]> = [
@@ -201,9 +229,33 @@ const detectProjectStack = (
   const apiEndpoints: DetectedApiEndpoint[] = [];
   const apiCalls: DetectedApiCall[] = [];
   const databaseModels: DetectedDatabaseModel[] = [];
+  const entryPoints: DetectedEntryPoint[] = [];
+  const aiIntegrations: DetectedAiIntegration[] = [];
 
   for (const file of files) {
     const lowerPath = file.path.toLowerCase();
+    const baseName = path.posix.basename(lowerPath);
+    if (/^(?:server|app|index)\.(?:ts|js|mjs|cjs)$/.test(baseName) && !/(^|\/)(tests?|__tests__|components|pages)(\/|$)/.test(lowerPath)) {
+      entryPoints.push({ filePath: file.path, kind: "api_server" });
+    } else if (/^(?:main|index)\.(?:tsx|jsx)$/.test(baseName) || (baseName === "main.ts" && /ReactDOM|createRoot|createApp/i.test(file.content))) {
+      entryPoints.push({ filePath: file.path, kind: "web_client" });
+    } else if (/^(?:main|app|wsgi|asgi|manage)\.py$/.test(baseName)) {
+      entryPoints.push({ filePath: file.path, kind: "python_app" });
+    } else if (baseName === "main.go") {
+      entryPoints.push({ filePath: file.path, kind: "go_main" });
+    } else if (/^(?:worker|cli|bin)\.(?:ts|js|py|go)$/.test(baseName)) {
+      entryPoints.push({ filePath: file.path, kind: "cli_or_worker" });
+    }
+
+    const aiProviders = new Set<string>();
+    if (/@langchain\/langgraph|\blanggraph\b/.test(file.content)) aiProviders.add("LangGraph");
+    if (/@langchain\/ollama|\bollama\b|ChatOllama|OllamaEmbeddings/.test(file.content)) aiProviders.add("Ollama");
+    if (/@langchain\/core|@langchain\/openai|\blangchain\b/.test(file.content)) aiProviders.add("LangChain");
+    if (/@google\/genai|@google\/generative-ai|google\.generativeai|\bGemini\b/.test(file.content)) aiProviders.add("Gemini");
+    if (/\bopenai\b|@ai-sdk\/openai/.test(file.content)) aiProviders.add("OpenAI");
+    if (aiProviders.size > 0 && !/(^|\/)(tests?|__tests__)(\/|$)|\.(test|spec)\.[^.]+$/i.test(lowerPath)) {
+      aiIntegrations.push({ filePath: file.path, providers: [...aiProviders].sort() });
+    }
     const parts = file.path.split("/");
     if (parts.length >= 2 && ["apps", "packages", "services"].includes(parts[0]!.toLowerCase())) {
       workspaces.add(`${parts[0]}/${parts[1]}`);
@@ -283,8 +335,73 @@ const detectProjectStack = (
     hasDocs,
     apiEndpoints,
     apiCalls,
-    databaseModels
+    databaseModels,
+    entryPoints,
+    aiIntegrations
   };
+};
+
+const normalizeApiPathForMatch = (rawPath: string) =>
+  rawPath
+    .split("?")[0]!
+    .replace(/\$\{[^}]+\}/g, ":param")
+    .replace(/:[^/]+/g, ":param")
+    .replace(/\/+$/, "");
+
+const buildDomainMappings = (
+  analyzed: ProjectFileAnalysis[],
+  relationships: ArchitectureRelationship[],
+  stack: DetectedProjectStack
+) => {
+  const apiMappings: DetectedApiMapping[] = [];
+  for (const call of stack.apiCalls) {
+    const normalizedCall = normalizeApiPathForMatch(call.path);
+    const matchedEndpoint = stack.apiEndpoints.find((endpoint) => {
+      const normalizedEp = normalizeApiPathForMatch(endpoint.path);
+      return normalizedCall === normalizedEp ||
+        normalizedCall.endsWith(normalizedEp) ||
+        (normalizedEp !== "/" && normalizedCall.includes(normalizedEp));
+    });
+    if (matchedEndpoint) {
+      apiMappings.push({
+        method: matchedEndpoint.method,
+        path: matchedEndpoint.path,
+        clientFile: call.filePath,
+        clientLine: call.line,
+        serverFile: matchedEndpoint.filePath,
+        serverLine: matchedEndpoint.line
+      });
+    }
+  }
+
+  const databaseMappings: DetectedDatabaseMapping[] = stack.databaseModels.map((model) => ({
+    modelName: model.name,
+    kind: model.kind,
+    modelFile: model.filePath,
+    consumerFiles: relationships
+      .filter((rel) => rel.target === model.filePath)
+      .map((rel) => rel.source)
+      .sort()
+  }));
+
+  const connectedNodes = new Set<string>();
+  for (const rel of relationships) {
+    connectedNodes.add(rel.source);
+    connectedNodes.add(rel.target);
+  }
+  const entrySet = new Set(stack.entryPoints.map((ep) => ep.filePath));
+  const disconnectedNodes = analyzed
+    .filter((node) =>
+      !connectedNodes.has(node.filePath) &&
+      !entrySet.has(node.filePath) &&
+      node.category !== "test" &&
+      node.category !== "configuration" &&
+      /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|vue|svelte)$/i.test(node.filePath)
+    )
+    .map((node) => node.filePath)
+    .slice(0, 100);
+
+  return { apiMappings, databaseMappings, disconnectedNodes };
 };
 
 export const analyzeProjectFiles = (files: SafeRepositoryFile[]) => {
@@ -347,6 +464,11 @@ export const analyzeProjectFiles = (files: SafeRepositoryFile[]) => {
   }
 
   const stack = detectProjectStack(files, analyzed);
+  const { apiMappings, databaseMappings, disconnectedNodes } = buildDomainMappings(
+    analyzed,
+    relationships,
+    stack
+  );
   const categorySummary = Object.fromEntries(architectureCategories.map((category) => [
     category,
     analyzed.filter((file) => file.category === category).length
@@ -363,7 +485,12 @@ export const analyzeProjectFiles = (files: SafeRepositoryFile[]) => {
     },
     apiEndpoints: stack.apiEndpoints,
     apiCalls: stack.apiCalls,
-    databaseModels: stack.databaseModels
+    databaseModels: stack.databaseModels,
+    entryPoints: stack.entryPoints,
+    aiIntegrations: stack.aiIntegrations,
+    apiMappings,
+    databaseMappings,
+    disconnectedNodes
   };
   return { files: analyzed, nodes, relationships, summary, stack };
 };

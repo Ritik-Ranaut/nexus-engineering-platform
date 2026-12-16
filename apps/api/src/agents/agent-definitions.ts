@@ -57,3 +57,49 @@ export const agentDefinitions: Record<SpecialistAgentId, AgentDefinition> = {
 };
 
 export const maxSpecialistIterations = 5;
+
+export interface DomainLensDefinition {
+  id: "frontend" | "backend" | "database" | "ai_engineering" | "devops" | "debugging";
+  name: string;
+  mappedSpecialists: readonly SpecialistAgentId[];
+  focus: string;
+}
+
+export const domainLensDefinitions: readonly DomainLensDefinition[] = [
+  {
+    id: "frontend",
+    name: "Frontend Engineering Lens",
+    mappedSpecialists: ["code_quality", "performance", "testing"],
+    focus: "Inspect React/UI components, hooks, state management, API client calls, accessibility, and render performance."
+  },
+  {
+    id: "backend",
+    name: "Backend Engineering Lens",
+    mappedSpecialists: ["security", "code_quality", "performance"],
+    focus: "Inspect Express/API routes, controllers, middleware, input validation, auth/authz boundaries, and error handling."
+  },
+  {
+    id: "database",
+    name: "Database Intelligence Lens",
+    mappedSpecialists: ["performance", "security", "code_quality"],
+    focus: "Inspect Mongoose/Prisma/SQL schemas, indexes, N+1 queries, tenant isolation filters, and connection handling."
+  },
+  {
+    id: "ai_engineering",
+    name: "AI Engineering Lens",
+    mappedSpecialists: ["security", "code_quality", "performance"],
+    focus: "Inspect LangChain/LangGraph flows, Ollama/LLM timeouts, embedding dimensions, vector retrieval scope, and prompt injection defenses."
+  },
+  {
+    id: "devops",
+    name: "DevOps & Config Lens",
+    mappedSpecialists: ["security", "documentation", "code_quality"],
+    focus: "Inspect Dockerfiles, CI workflows, environment validation, CORS/TLS configuration, and startup scripts."
+  },
+  {
+    id: "debugging",
+    name: "Debugging & Reliability Lens",
+    mappedSpecialists: ["code_quality", "testing"],
+    focus: "Inspect unhandled promise rejections, race conditions, null/undefined dereferences, retry/abort paths, and error propagation."
+  }
+];

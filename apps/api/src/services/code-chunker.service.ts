@@ -13,13 +13,14 @@ interface SymbolDeclaration {
 }
 
 const languageByExtension: Record<string, string> = {
-  bat: "shell", c: "c", cc: "cpp", cmd: "shell", cpp: "cpp", cs: "csharp", css: "css", go: "go",
-  h: "c", hpp: "cpp", html: "html", ini: "ini", java: "java", js: "javascript",
-  jsx: "javascript", md: "markdown", mdx: "markdown", php: "php", ps1: "powershell",
-  py: "python", rb: "ruby", rs: "rust", rst: "restructuredtext",
-  json: "json", properties: "properties", scss: "scss", sh: "shell", sql: "sql",
-  swift: "swift", toml: "toml", ts: "typescript",
-  tsx: "typescript", txt: "text", vue: "vue", xml: "xml", yaml: "yaml", yml: "yaml"
+  astro: "astro", bat: "shell", c: "c", cc: "cpp", cmd: "shell", cpp: "cpp", cs: "csharp", css: "css", go: "go",
+  gql: "graphql", gradle: "gradle", graphql: "graphql", h: "c", hcl: "hcl", hpp: "cpp", html: "html",
+  ini: "ini", java: "java", js: "javascript", json: "json", jsx: "javascript", kt: "kotlin", kts: "kotlin",
+  md: "markdown", mdx: "markdown", mjs: "javascript", cjs: "javascript", php: "php", prisma: "prisma",
+  properties: "properties", proto: "protobuf", ps1: "powershell", py: "python", rb: "ruby", rs: "rust",
+  rst: "restructuredtext", scss: "scss", sh: "shell", sql: "sql", svelte: "svelte", swift: "swift",
+  tf: "terraform", toml: "toml", ts: "typescript", tsx: "typescript", txt: "text", vue: "vue",
+  xml: "xml", yaml: "yaml", yml: "yaml"
 };
 
 const findDeclaration = (line: string, insideClass: boolean): SymbolDeclaration | null => {

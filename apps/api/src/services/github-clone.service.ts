@@ -8,8 +8,11 @@ import { AppError } from "../utils/app-error.js";
 import {
   classifyExclusionReason,
   decodeRepositoryFileContent,
+  isPathIgnoredByGitignore,
   normalizeRepositoryPath,
+  parseGitignoreRules,
   type DiscoveredRepositoryEntry,
+  type GitignoreRule,
   type RepositoryDiscoveryResult,
   type RepositoryFileInput
 } from "../utils/repository-input.js";
@@ -230,6 +233,14 @@ export const readIndexableFilesWithManifestFromDirectory = async (
   const manifestEntries: DiscoveredRepositoryEntry[] = [];
   let totalDiscovered = 0;
   let totalBytes = 0;
+  let gitignoreRules: GitignoreRule[] = [];
+  try {
+    const gitignoreBytes = await readFile(path.join(scopedRoot, ".gitignore"));
+    const gitignoreText = decodeRepositoryFileContent(gitignoreBytes);
+    if (gitignoreText) gitignoreRules = parseGitignoreRules(gitignoreText);
+  } catch {
+    // No .gitignore in scoped root
+  }
 
   const walk = async (directory: string, relativeDir: string): Promise<void> => {
     const entries = await readdir(directory, { withFileTypes: true });
@@ -257,7 +268,8 @@ export const readIndexableFilesWithManifestFromDirectory = async (
         continue;
       }
       const fileStat = await stat(fullPath);
-      const exclusionReason = classifyExclusionReason(normalized);
+      const exclusionReason = classifyExclusionReason(normalized) ??
+        (isPathIgnoredByGitignore(normalized, gitignoreRules) ? "Excluded by .gitignore rule" : null);
       if (exclusionReason) {
         manifestEntries.push({
           filePath: normalized,

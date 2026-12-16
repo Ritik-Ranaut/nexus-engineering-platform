@@ -63,6 +63,7 @@ export class OllamaProvider implements AIProvider {
       model: env.OLLAMA_EMBEDDING_MODEL,
       baseUrl: env.OLLAMA_BASE_URL,
       dimensions: env.AI_VECTOR_DIMENSIONS,
+      maxRetries: 0,
       fetch: fetchWithTimeout(signal)
     });
   }
@@ -74,6 +75,7 @@ export class OllamaProvider implements AIProvider {
       temperature: 0,
       streaming: true,
       think: false,
+      maxRetries: 0,
       fetch: fetchWithTimeout(signal)
     });
   }

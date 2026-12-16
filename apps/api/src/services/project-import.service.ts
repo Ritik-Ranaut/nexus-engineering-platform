@@ -141,7 +141,7 @@ const runPostIndexAnalysis = async (
     },
     { generation }
   );
-  publishStatus(projectId, "ready", {
+  publishStatus(projectId, "analyzing", {
     jobStatus: "ANALYZING",
     progressPercent: 80,
     message: "Source indexed. Running multi-agent engineering analysis…"
@@ -260,10 +260,19 @@ const runPostIndexAnalysis = async (
     });
   } catch (error) {
     if (signal.aborted && !error?.toString().includes("exceeded its time limit")) {
-      // If parent controller aborted (user cancellation)
       if (!(error instanceof AppError && error.code === "ANALYSIS_CANCELLED_OR_TIMED_OUT")) {
         throw new AppError(409, "Repository import and analysis was cancelled", "IMPORT_CANCELLED");
       }
+      await updateJobStage(jobId, "CANCELLED", 0, "Pipeline cancelled by user", {}, {
+        generation,
+        failure: { code: "IMPORT_CANCELLED", message: "Pipeline cancelled by user" }
+      }).catch(() => undefined);
+      publishStatus(projectId, "ready", {
+        jobStatus: "CANCELLED",
+        progressPercent: 0,
+        message: "Pipeline cancelled by user"
+      });
+      return;
     }
     const warning = error instanceof AppError
       ? error.message
@@ -654,12 +663,45 @@ export const queueAutoAnalysisJob = async (
   const controller = new AbortController();
   importControllers.set(projectId, controller);
   void runPostIndexAnalysis(projectId, ownerId, jobId, generation, controller.signal, options)
+    .catch(async (error: unknown) => {
+      const cancelled = error instanceof AppError && error.code === "IMPORT_CANCELLED";
+      const message = error instanceof AppError
+        ? error.message
+        : "Automatic analysis failed unexpectedly.";
+      await updateJobStage(
+        jobId,
+        cancelled ? "CANCELLED" : "FAILED",
+        0,
+        cancelled ? "Analysis cancelled by user" : message,
+        { ANALYZING: { status: cancelled ? "skipped" : "failed", message } },
+        {
+          generation,
+          failure: {
+            code: error instanceof AppError ? error.code : "AUTO_ANALYSIS_FAILED",
+            message
+          }
+        }
+      ).catch(() => undefined);
+      publishStatus(projectId, "ready", {
+        jobStatus: cancelled ? "CANCELLED" : "FAILED",
+        progressPercent: 0,
+        ...(cancelled ? {} : { error: message })
+      });
+    })
     .finally(() => {
       if (importControllers.get(projectId) === controller) {
         importControllers.delete(projectId);
       }
     });
   return jobId;
+};
+
+export const abortProjectImportController = (projectId: string) => {
+  const controller = importControllers.get(projectId);
+  if (controller) {
+    controller.abort();
+    importControllers.delete(projectId);
+  }
 };
 
 export const cancelRepositoryImport = async (projectId: string, ownerId: string) => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ProjectNav } from "../components/ProjectNav";
+import { ConfirmModal } from "../components/ConfirmModal";
+import { WorkspaceShell } from "../components/WorkspaceShell";
 import {
   ApiError,
   engineeringApi,
@@ -10,6 +11,7 @@ import {
   type EngineeringReportType,
   type Project
 } from "../api/client";
+import { useToastStore } from "../state/toast.store";
 import { reportToJson, reportToMarkdown } from "../utils/report-export";
 
 const reportOptions: { value: EngineeringReportType; label: string }[] = [
@@ -61,11 +63,14 @@ export function EngineeringReportsPage() {
   const { projectId = "" } = useParams();
   const [searchParams] = useSearchParams();
   const missionId = searchParams.get("missionId");
+  const pushToast = useToastStore((s) => s.push);
   const [project, setProject] = useState<Project | null>(null);
   const [reportType, setReportType] = useState<EngineeringReportType>("project_health");
   const [reports, setReports] = useState<EngineeringReport[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [report, setReport] = useState<EngineeringReport | null>(null);
+  const [reportToDelete, setReportToDelete] = useState<EngineeringReport | null>(null);
+  const [deletingReport, setDeletingReport] = useState(false);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -177,13 +182,44 @@ export function EngineeringReportsPage() {
     ? reportTypeLabels[report.reportType]
     : missionId ? "Mission-specific report" : "Engineering report";
 
+  const confirmDeleteReport = async () => {
+    if (!reportToDelete) return;
+    setDeletingReport(true);
+    try {
+      await engineeringReportApi.remove(projectId, reportToDelete.reportId);
+      setReportToDelete(null);
+      setSelectedId(null);
+      await loadReports(1);
+      pushToast({ kind: "success", title: "Report deleted" });
+    } catch (delError) {
+      pushToast({
+        kind: "error",
+        title: "Delete failed",
+        message: delError instanceof Error ? delError.message : "Could not delete report"
+      });
+    } finally {
+      setDeletingReport(false);
+    }
+  };
+
   return (
-    <main className="reports-shell">
-      <header className="workspace-header reports-header">
-        <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
-        <div className="chat-project-title"><span className="project-header-dot" /><span>{project?.name ?? "Engineering reports"}</span></div>
-        <ProjectNav projectId={projectId} active="reports" />
-      </header>
+    <WorkspaceShell
+      projectId={projectId}
+      projectName={project?.name}
+      projectStatus={project?.indexingStatus}
+      activeSection="reports"
+    >
+      <ConfirmModal
+        open={reportToDelete !== null}
+        title="Delete engineering report?"
+        description={`Remove "${reportToDelete?.title ?? ""}" from report history? Underlying project findings remain intact.`}
+        confirmLabel="Delete report"
+        tone="danger"
+        busy={deletingReport}
+        onConfirm={() => void confirmDeleteReport()}
+        onCancel={() => setReportToDelete(null)}
+      />
+      <div className="reports-shell">
       <section className="reports-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> ENGINEERING INTELLIGENCE · REPORTS</div>
         <div className="reports-title-row">
@@ -253,6 +289,7 @@ export function EngineeringReportsPage() {
                       <span className={`report-status report-status-${report.status}`}>{report.status === "complete" ? "COMPLETE" : "PARTIAL"}</span>
                       <button type="button" onClick={() => downloadFile(`${report.reportType}-${report.reportId}.md`, reportToMarkdown(report), "text/markdown;charset=utf-8")}>Export Markdown</button>
                       <button type="button" onClick={() => downloadFile(`${report.reportType}-${report.reportId}.json`, reportToJson(report), "application/json;charset=utf-8")}>Export JSON</button>
+                      <button type="button" className="nx-btn-ghost nx-btn-ghost-danger" onClick={() => setReportToDelete(report)}>Delete</button>
                     </div>
                   </header>
                   {report.status === "partial" && report.limitations.length > 0 && (
@@ -353,6 +390,7 @@ export function EngineeringReportsPage() {
           </div>
         )}
       </section>
-    </main>
+      </div>
+    </WorkspaceShell>
   );
 }

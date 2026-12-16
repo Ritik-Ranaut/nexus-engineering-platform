@@ -215,7 +215,7 @@ const githubGetWithUrl = async (
   throw new AppError(502, `GitHub issued too many redirects while ${description}`, "GITHUB_IMPORT_FAILED");
 };
 
-const githubGet = async (
+export const githubGet = async (
   url: URL,
   description: string,
   signal?: AbortSignal,
@@ -262,7 +262,7 @@ const readBoundedBytes = async (
   return result;
 };
 
-const readJson = async <T>(
+export const readJson = async <T>(
   response: Response,
   schema: z.ZodType<T>,
   maximumBytes: number,

@@ -133,6 +133,23 @@ export interface ArchitectureSummary {
   apiEndpoints?: { method: string; path: string; filePath: string; line: number }[];
   apiCalls?: { path: string; filePath: string; line: number }[];
   databaseModels?: { name: string; kind: string; filePath: string; line: number }[];
+  entryPoints?: { filePath: string; kind: string }[];
+  aiIntegrations?: { filePath: string; providers: string[] }[];
+  apiMappings?: {
+    method: string;
+    path: string;
+    clientFile: string;
+    clientLine: number;
+    serverFile: string;
+    serverLine: number;
+  }[];
+  databaseMappings?: {
+    modelName: string;
+    kind: string;
+    modelFile: string;
+    consumerFiles: string[];
+  }[];
+  disconnectedNodes?: string[];
 }
 
 export interface ArchitectureGraph {
@@ -222,6 +239,7 @@ export interface AnalysisJob {
 
 export interface SystemHealth {
   status: "ok" | "degraded" | "unavailable";
+  healthState?: "online" | "degraded" | "offline" | "configuration_required";
   mongodb: boolean;
   services: {
     api: { status: string };
@@ -234,9 +252,13 @@ export interface SystemHealth {
       chatModel: string;
       embeddingModel: string;
     };
+    embeddings?: { status: string; model?: string; dimensions?: number };
+    langgraph?: { status: string };
+    socketio?: { status: string; activeConnections?: number };
     git: { status: string; available: boolean };
     githubToken: { status: string; configured: boolean };
     vectorSearch: { status: string; mode: string };
+    pythonAiService?: { status: string; mode: string };
   };
 }
 
@@ -525,12 +547,170 @@ export interface FixProposalListItem extends Omit<FixProposal, "changes" | "find
   changes: Pick<FixProposalFileChange, "filePath" | "language" | "originalHash" | "proposedHash">[];
 }
 
+export interface SemanticSearchResult {
+  id: string;
+  fileId?: string;
+  chunkId?: string;
+  filePath: string;
+  language: string;
+  symbolContext: string;
+  startLine: number;
+  endLine: number;
+  content: string;
+  score: number;
+}
+
+export interface GitHubInsights {
+  repository: {
+    owner: string;
+    name: string;
+    defaultBranch: string;
+    activeBranch: string;
+    description: string | null;
+    stars: number;
+    openIssuesCount: number;
+    pushedAt: string | null;
+  };
+  sync: {
+    indexedCommitSha: string | null;
+    latestCommitSha: string | null;
+    status: "up_to_date" | "updates_available" | "unknown";
+    indexedAt: string | null;
+  };
+  branches: { name: string; commitSha: string; protected: boolean }[];
+  commits: { sha: string; message: string; author: string; date: string | null; url: string | null }[];
+  pullRequests: {
+    number: number;
+    title: string;
+    state: string;
+    author: string;
+    headBranch: string | null;
+    baseBranch: string | null;
+    url: string;
+    updatedAt: string;
+  }[];
+}
+
+export interface GitHubComparison {
+  summary: string;
+  changedFiles: { filename: string; status: string; additions: number; deletions: number }[];
+  impactedDependents: string[];
+}
+
+export interface MonitoringOverview {
+  capturedAt: string;
+  windowSize: number;
+  requests: {
+    totalObserved: number;
+    avgLatencyMs: number;
+    p95LatencyMs: number;
+    maxLatencyMs: number;
+    statusBuckets: { "2xx": number; "4xx": number; "5xx": number };
+    recent: {
+      requestId: string;
+      timestamp: string;
+      method: string;
+      route: string;
+      statusCode: number;
+      latencyMs: number;
+    }[];
+  };
+  sockets: { activeConnections: number };
+  errors: {
+    totalRecorded: number;
+    frequencies: { key: string; count: number }[];
+    recent: {
+      eventId: string;
+      requestId?: string;
+      timestamp: string;
+      service: string;
+      severity: "critical" | "high" | "medium" | "low";
+      route?: string;
+      statusCode?: number;
+      errorCode?: string;
+      message: string;
+    }[];
+  };
+  aiUsage: {
+    recentRequests: {
+      requestId: string;
+      projectId: string;
+      model: string;
+      embeddingModel: string;
+      latencyMs: number;
+      status: "success" | "failed";
+      errorCode?: string;
+      tokenUsage?: { input?: number; output?: number };
+      createdAt: string;
+    }[];
+    totalRecent: number;
+    failedRecent: number;
+  };
+  jobs: {
+    active: AnalysisJob[];
+    recentIssues: AnalysisJob[];
+  };
+}
+
+export interface LogAnalysisResult {
+  totalLines: number;
+  errorGroupCount: number;
+  groups: {
+    signature: string;
+    count: number;
+    severity: "critical" | "high" | "medium" | "low";
+    errorCodes: string[];
+    sampleLines: string[];
+    referencedFiles: { filePath: string; line?: number }[];
+  }[];
+  matchedFiles: { filePath: string; language: string; category: string }[];
+  diagnosis: {
+    summary: string;
+    probableRootCause: string;
+    affectedModules: string[];
+    recommendedFixes: string[];
+  };
+  aiStatus: "generated" | "deterministic_fallback";
+}
+
+export interface ProjectTestingSummary {
+  indexed: boolean;
+  frameworks: string[];
+  testFiles: { filePath: string; language: string; lineCount: number }[];
+  sourceFilesCount: number;
+  coveredSourceCount: number;
+  coverageGaps: {
+    filePath: string;
+    category: string;
+    language: string;
+    lineCount: number;
+    symbolCount: number;
+    priority: "high" | "medium" | "low";
+  }[];
+  verificationRuns: VerificationRun[];
+  executionPolicy: string;
+}
+
+export interface GeneratedTestSuite {
+  targetFile: string;
+  testFilePath: string;
+  framework: string;
+  rationale: string;
+  testCode: string;
+  executed: boolean;
+  note: string;
+}
+
 export interface AIHealth {
   status?: "healthy" | "degraded" | "unavailable";
+  healthState?: "online" | "degraded" | "offline" | "configuration_required";
+  latencyMs?: number;
   services?: {
     api: { status: string };
     aiService: { status: string };
     llmProvider: { status: string };
+    embeddings?: { status: string };
+    langgraph?: { status: string };
   };
   ollama: {
     connected: boolean;
@@ -644,6 +824,26 @@ export const projectApi = {
       body: JSON.stringify(input)
     });
     return result.data.project;
+  },
+  async update(projectId: string, input: { name?: string; repositoryUrl?: string | null }): Promise<Project> {
+    const result = await request<ApiResponse<{ project: Project }>>(
+      `/api/projects/${encodeURIComponent(projectId)}`,
+      { method: "PATCH", body: JSON.stringify(input) }
+    );
+    return result.data.project;
+  },
+  async remove(projectId: string): Promise<void> {
+    await request<void>(`/api/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+  },
+  async search(
+    projectId: string,
+    input: { query: string; topK?: number; language?: string; filePath?: string }
+  ): Promise<SemanticSearchResult[]> {
+    const result = await request<ApiResponse<{ results: SemanticSearchResult[] }>>(
+      `/api/projects/${encodeURIComponent(projectId)}/search`,
+      { method: "POST", body: JSON.stringify(input) }
+    );
+    return result.data.results;
   },
   async index(
     projectId: string,
@@ -835,6 +1035,12 @@ export const projectConversationApi = {
       `/api/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}/messages`
     );
     return result.data.messages;
+  },
+  async remove(projectId: string, conversationId: string): Promise<void> {
+    await request<void>(
+      `/api/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}`,
+      { method: "DELETE" }
+    );
   }
 };
 
@@ -1063,6 +1269,108 @@ export const fixProposalApi = {
       { method: "POST", body: JSON.stringify({}) }
     );
     return result.data.run;
+  },
+  async exportPatch(projectId: string, proposalId: string): Promise<{
+    proposalId: string;
+    status: string;
+    validationStatus: string;
+    branchName: string;
+    applyCommands: string[];
+    rollbackCommand: string;
+    patchFileName: string;
+    patch: string;
+  }> {
+    const result = await request<ApiResponse<{
+      proposalId: string;
+      status: string;
+      validationStatus: string;
+      branchName: string;
+      applyCommands: string[];
+      rollbackCommand: string;
+      patchFileName: string;
+      patch: string;
+    }>>(`/api/projects/${encodeURIComponent(projectId)}/fix-proposals/${encodeURIComponent(proposalId)}/export`);
+    return result.data;
+  }
+};
+
+export const githubApi = {
+  async insights(projectId: string, branch?: string): Promise<GitHubInsights> {
+    const query = branch ? `?branch=${encodeURIComponent(branch)}` : "";
+    const result = await request<ApiResponse<GitHubInsights>>(
+      `/api/projects/${encodeURIComponent(projectId)}/github/insights${query}`
+    );
+    return result.data;
+  },
+  async compare(projectId: string, input: { commitSha?: string; base?: string; head?: string }): Promise<GitHubComparison> {
+    const query = new URLSearchParams();
+    if (input.commitSha) query.set("commitSha", input.commitSha);
+    if (input.base) query.set("base", input.base);
+    if (input.head) query.set("head", input.head);
+    const result = await request<ApiResponse<GitHubComparison>>(
+      `/api/projects/${encodeURIComponent(projectId)}/github/compare?${query}`
+    );
+    return result.data;
+  },
+  async sync(projectId: string, branch?: string): Promise<{
+    upToDate: boolean;
+    branch: string;
+    commitSha: string;
+    changedCount: number;
+    generation?: number;
+    jobId?: string;
+  }> {
+    const result = await request<ApiResponse<{
+      upToDate: boolean;
+      branch: string;
+      commitSha: string;
+      changedCount: number;
+      generation?: number;
+      jobId?: string;
+    }>>(`/api/projects/${encodeURIComponent(projectId)}/github/sync`, {
+      method: "POST",
+      body: JSON.stringify(branch ? { branch } : {})
+    });
+    return result.data;
+  }
+};
+
+export const monitoringApi = {
+  async overview(): Promise<MonitoringOverview> {
+    const result = await request<ApiResponse<MonitoringOverview>>("/api/monitoring/overview");
+    return result.data;
+  },
+  reportError(input: { route?: string; message: string; stackSummary?: string; severity?: "critical" | "high" | "medium" | "low"; errorCode?: string }) {
+    return request<ApiResponse<{ eventId: string; timestamp: string }>>("/api/monitoring/errors", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }).catch(() => null);
+  }
+};
+
+export const debugApi = {
+  async analyzeLogs(projectId: string, logs: string): Promise<LogAnalysisResult> {
+    const result = await request<ApiResponse<LogAnalysisResult>>(
+      `/api/projects/${encodeURIComponent(projectId)}/debug/analyze-logs`,
+      { method: "POST", body: JSON.stringify({ logs }) }
+    );
+    return result.data;
+  }
+};
+
+export const testingApi = {
+  async summary(projectId: string): Promise<ProjectTestingSummary> {
+    const result = await request<ApiResponse<ProjectTestingSummary>>(
+      `/api/projects/${encodeURIComponent(projectId)}/testing/summary`
+    );
+    return result.data;
+  },
+  async generate(projectId: string, filePath: string): Promise<GeneratedTestSuite> {
+    const result = await request<ApiResponse<GeneratedTestSuite>>(
+      `/api/projects/${encodeURIComponent(projectId)}/testing/generate`,
+      { method: "POST", body: JSON.stringify({ filePath }) }
+    );
+    return result.data;
   }
 };
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ProjectNav } from "../components/ProjectNav";
+import { ConfirmModal } from "../components/ConfirmModal";
+import { WorkspaceShell } from "../components/WorkspaceShell";
 import {
   ApiError,
   projectApi,
@@ -12,6 +13,7 @@ import {
   type ProjectSource
 } from "../api/client";
 import { useAuthStore } from "../state/auth.store";
+import { useToastStore } from "../state/toast.store";
 
 type ChatMessage = ProjectMessage & {
   limitations?: string[];
@@ -32,9 +34,12 @@ export function ProjectChatPage() {
   const [searchParams] = useSearchParams();
   const requestedQuestion = searchParams.get("question");
   const user = useAuthStore((state) => state.user);
+  const pushToast = useToastStore((s) => s.push);
   const [project, setProject] = useState<Project | null>(null);
   const [conversations, setConversations] = useState<ProjectConversation[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversationToDelete, setConversationToDelete] = useState<ProjectConversation | null>(null);
+  const [deletingConversation, setDeletingConversation] = useState(false);
   const [loadingProject, setLoadingProject] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [question, setQuestion] = useState("");
@@ -199,17 +204,50 @@ export function ProjectChatPage() {
     }
   };
 
+  const confirmDeleteConversation = async () => {
+    if (!conversationToDelete) return;
+    setDeletingConversation(true);
+    try {
+      await projectConversationApi.remove(projectId, conversationToDelete.id);
+      const remaining = conversations.filter((c) => c.id !== conversationToDelete.id);
+      setConversations(remaining);
+      if (conversationId === conversationToDelete.id) {
+        const next = remaining[0] ?? null;
+        setConversationId(next?.id ?? null);
+        setMessages([]);
+        if (next) void loadMessages(next.id);
+      }
+      pushToast({ kind: "success", title: "Conversation deleted" });
+      setConversationToDelete(null);
+    } catch (delError) {
+      pushToast({
+        kind: "error",
+        title: "Delete failed",
+        message: delError instanceof Error ? delError.message : "Could not delete conversation"
+      });
+    } finally {
+      setDeletingConversation(false);
+    }
+  };
+
   return (
-    <main className="project-chat-shell">
-      <header className="workspace-header chat-header">
-        <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
-        <div className="chat-project-title">
-          <span className="project-header-dot" />
-          <span>{loadingProject ? "Loading project…" : project?.name ?? "Project unavailable"}</span>
-          {project?.indexingStatus === "ready" && <span className="project-header-status">INDEXED</span>}
-        </div>
-        <ProjectNav projectId={projectId} active="chat" />
-      </header>
+    <WorkspaceShell
+      projectId={projectId}
+      projectName={project?.name}
+      projectStatus={project?.indexingStatus}
+      activeSection="chat"
+    >
+      <ConfirmModal
+        open={conversationToDelete !== null}
+        title="Delete conversation?"
+        description={`Delete "${conversationToDelete?.title ?? ""}" and its message history?`}
+        confirmLabel="Delete"
+        tone="danger"
+        busy={deletingConversation}
+        onConfirm={() => void confirmDeleteConversation()}
+        onCancel={() => setConversationToDelete(null)}
+      />
+      <div className="project-chat-shell">
       <div className="project-chat-workspace">
         <aside className="conversation-rail">
           <div className="conversation-rail-heading">
@@ -222,16 +260,30 @@ export function ProjectChatPage() {
           </div>
           <div className="conversation-list">
             {conversations.map((conversation) => (
-              <button
-                type="button"
+              <div
                 key={conversation.id}
-                className={`conversation-list-item${conversation.id === conversationId ? " conversation-active" : ""}`}
-                onClick={() => void openConversation(conversation.id)}
-                disabled={streaming}
+                className={`nx-conv-row${conversation.id === conversationId ? " conversation-active" : ""}`}
               >
-                <span>{conversation.title}</span>
-                <small>{new Date(conversation.lastMessageAt).toLocaleDateString()}</small>
-              </button>
+                <button
+                  type="button"
+                  className="conversation-list-item"
+                  onClick={() => void openConversation(conversation.id)}
+                  disabled={streaming}
+                >
+                  <span>{conversation.title}</span>
+                  <small>{new Date(conversation.lastMessageAt).toLocaleDateString()}</small>
+                </button>
+                <button
+                  type="button"
+                  className="nx-conv-delete"
+                  disabled={streaming}
+                  onClick={() => setConversationToDelete(conversation)}
+                  aria-label={`Delete conversation ${conversation.title}`}
+                  title="Delete conversation"
+                >
+                  ×
+                </button>
+              </div>
             ))}
             {conversations.length === 0 && <p className="conversation-empty">Start a conversation to explore this codebase.</p>}
           </div>
@@ -342,6 +394,7 @@ export function ProjectChatPage() {
           )}
         </section>
       </div>
-    </main>
+      </div>
+    </WorkspaceShell>
   );
 }

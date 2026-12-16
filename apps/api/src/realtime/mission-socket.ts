@@ -6,6 +6,7 @@ import { VerificationRun } from "../models/verification-run.model.js";
 import { Project } from "../models/project.model.js";
 import { User } from "../models/user.model.js";
 import { verifyToken } from "../services/auth.service.js";
+import { incrementSocketConnections, setActiveSocketConnections } from "../services/monitoring.service.js";
 
 export interface MissionProgressEvent {
   missionId: string;
@@ -73,6 +74,10 @@ export const attachMissionSocket = (httpServer: HttpServer) => {
     });
   });
   missionIo.on("connection", (socket) => {
+    incrementSocketConnections(1);
+    socket.on("disconnect", () => {
+      incrementSocketConnections(-1);
+    });
     socket.on("mission:subscribe", (missionId: unknown, acknowledge?: (result: { ok: boolean }) => void) => {
       if (typeof missionId !== "string" || !/^[a-f\d]{24}$/i.test(missionId)) {
         acknowledge?.({ ok: false });
@@ -163,5 +168,8 @@ export const emitProjectImportProgress = (event: ProjectImportProgressEvent) => 
 export const closeMissionSocket = async () => {
   const io = missionIo;
   missionIo = undefined;
+  setActiveSocketConnections(0);
   if (io) await new Promise<void>((resolve) => io.close(() => resolve()));
 };
+
+export const isSocketAttached = () => missionIo !== undefined;

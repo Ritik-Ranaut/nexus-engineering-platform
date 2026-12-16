@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ProjectNav } from "../components/ProjectNav";
+import { ConfirmModal } from "../components/ConfirmModal";
+import { WorkspaceShell } from "../components/WorkspaceShell";
 import { io } from "socket.io-client";
 import {
   ApiError,
@@ -14,6 +15,7 @@ import {
   type Project,
   type VerificationRun
 } from "../api/client";
+import { useToastStore } from "../state/toast.store";
 
 type DiffRow = { kind: "addition" | "deletion" | "context" | "header"; text: string };
 
@@ -33,6 +35,7 @@ export function FixProposalsPage() {
   const requestedRunId = searchParams.get("runId");
   const missionId = searchParams.get("missionId");
   const requestedProposalId = searchParams.get("proposalId");
+  const pushToast = useToastStore((s) => s.push);
   const [project, setProject] = useState<Project | null>(null);
   const [issues, setIssues] = useState<EngineeringIssue[]>([]);
   const [selectedIssueKey, setSelectedIssueKey] = useState<string | null>(null);
@@ -41,6 +44,15 @@ export function FixProposalsPage() {
   const [proposal, setProposal] = useState<FixProposal | null>(null);
   const [verificationRuns, setVerificationRuns] = useState<VerificationRun[]>([]);
   const [verificationBusy, setVerificationBusy] = useState(false);
+  const [pendingDecision, setPendingDecision] = useState<"approved" | "rejected" | null>(null);
+  const [deciding, setDeciding] = useState(false);
+  const [exportedBundle, setExportedBundle] = useState<{
+    branchName: string;
+    applyCommands: string[];
+    rollbackCommand: string;
+    patchFileName: string;
+    patch: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -207,25 +219,45 @@ export function FixProposalsPage() {
     }
   };
 
-  const decide = async (decision: "approved" | "rejected") => {
-    if (!proposal) return;
+  const confirmDecision = async (rejectionReason?: string) => {
+    if (!proposal || !pendingDecision) return;
+    setDeciding(true);
     setError(null);
     setNotice(null);
     try {
-      if (!window.confirm(decision === "approved"
-        ? "Approve this proposal for tracking? This does not modify any files."
-        : "Reject this proposal?")) return;
-      const rejectionReason = decision === "rejected"
-        ? window.prompt("Optional reason for rejecting this proposal:") ?? undefined
-        : undefined;
-      const updated = await fixProposalApi.decide(projectId, proposal.proposalId, decision, rejectionReason);
+      const updated = await fixProposalApi.decide(projectId, proposal.proposalId, pendingDecision, rejectionReason);
       setProposal(updated);
-      setNotice(decision === "approved"
+      const msg = pendingDecision === "approved"
         ? "Proposal approved for human tracking. Source files were not changed."
-        : "Proposal rejected. Source files were not changed.");
+        : "Proposal rejected. Source files were not changed.";
+      setNotice(msg);
+      pushToast({ kind: "success", title: pendingDecision === "approved" ? "Proposal approved" : "Proposal rejected" });
+      setPendingDecision(null);
       await loadProposalList();
     } catch (decisionError: unknown) {
       setError(decisionError instanceof Error ? decisionError.message : "Could not save your decision");
+    } finally {
+      setDeciding(false);
+    }
+  };
+
+  const handleExportPatch = async () => {
+    if (!proposal) return;
+    try {
+      const bundle = await fixProposalApi.exportPatch(projectId, proposal.proposalId);
+      setExportedBundle(bundle);
+      const blob = new Blob([bundle.patch], { type: "text/x-diff;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = bundle.patchFileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      pushToast({ kind: "success", title: "Git patch downloaded", message: `Apply safely on branch ${bundle.branchName}.` });
+    } catch (exportErr) {
+      setError(exportErr instanceof Error ? exportErr.message : "Could not export patch bundle");
     }
   };
 
@@ -258,12 +290,27 @@ export function FixProposalsPage() {
     `/projects/${projectId}/explorer?${new URLSearchParams({ file: filePath })}`;
 
   return (
-    <main className="fix-shell">
-      <header className="workspace-header fix-header">
-        <Link className="brand" to="/workspace"><span className="brand-mark">N</span><span>NEXUS<span className="brand-period">.</span></span></Link>
-        <div className="chat-project-title"><span className="project-header-dot" /><span>{project?.name ?? "Fix proposals"}</span></div>
-        <ProjectNav projectId={projectId} active="fixes" />
-      </header>
+    <WorkspaceShell
+      projectId={projectId}
+      projectName={project?.name}
+      projectStatus={project?.indexingStatus}
+      activeSection="fixes"
+    >
+      <ConfirmModal
+        open={pendingDecision !== null}
+        title={pendingDecision === "approved" ? "Approve fix proposal?" : "Reject fix proposal?"}
+        description={pendingDecision === "approved"
+          ? "Approving records your decision for tracking. No indexed or local repository files are modified."
+          : "Rejecting closes this proposal from approval tracking."}
+        confirmLabel={pendingDecision === "approved" ? "Approve proposal" : "Reject proposal"}
+        tone={pendingDecision === "rejected" ? "danger" : "default"}
+        inputLabel={pendingDecision === "rejected" ? "Optional rejection reason" : undefined}
+        inputPlaceholder="Explain why this patch was rejected…"
+        busy={deciding}
+        onConfirm={(reason) => void confirmDecision(reason)}
+        onCancel={() => setPendingDecision(null)}
+      />
+      <div className="fix-shell">
       <section className="fix-content">
         <div className="workspace-eyebrow"><span className="status-dot" /> ENGINEERING INTELLIGENCE · PROPOSED CHANGES</div>
         <div className="fix-title-row">
@@ -406,16 +453,27 @@ export function FixProposalsPage() {
                       <span>Decision: {proposal.approvalStatus}</span>
                       {proposal.status === "AWAITING_APPROVAL" && proposal.validationStatus === "VALID" && (
                         <>
-                          <button type="button" className="fix-reject-button" onClick={() => void decide("rejected")}>Reject</button>
-                          <button type="button" className="fix-approve-button" onClick={() => void decide("approved")}>Approve for tracking</button>
+                          <button type="button" className="fix-reject-button" onClick={() => setPendingDecision("rejected")}>Reject</button>
+                          <button type="button" className="fix-approve-button" onClick={() => setPendingDecision("approved")}>Approve for tracking</button>
                         </>
+                      )}
+                      {proposal.changes.length > 0 && (
+                        <button type="button" className="nx-btn-secondary" onClick={() => void handleExportPatch()}>
+                          Export .patch bundle
+                        </button>
                       )}
                       {proposal.status === "APPROVED" && (
                         <button type="button" disabled title="NEXUS has no writable repository checkout">
-                          Apply unavailable
+                          Direct apply unavailable
                         </button>
                       )}
                     </div>
+                    {exportedBundle && (
+                      <div className="nx-panel nx-patch-bundle">
+                        <strong>Safe Git Branch Workflow ({exportedBundle.branchName})</strong>
+                        <pre className="nx-code-block"><code>{exportedBundle.applyCommands.join("\n")}{"\n"}# Rollback if needed:{"\n"}{exportedBundle.rollbackCommand}</code></pre>
+                      </div>
+                    )}
                     {proposal.decision?.decidedAt && (
                       <p className="fix-not-run-note">
                         {proposal.decision.status === "APPROVED" ? "Approved" : "Rejected"} by {proposal.decision.userId} on {new Date(proposal.decision.decidedAt).toLocaleString()}
@@ -485,6 +543,7 @@ export function FixProposalsPage() {
           </div>
         )}
       </section>
-    </main>
+      </div>
+    </WorkspaceShell>
   );
 }

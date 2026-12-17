@@ -504,7 +504,7 @@ export const startZipImport = async (
   archiveBuffer: Buffer,
   options: { runAnalysisInTest?: boolean } = {}
 ) => {
-  await getOwnedProject(projectId, ownerId);
+  const project = await getOwnedProject(projectId, ownerId);
   const claimed = await Project.updateOne(
     {
       _id: projectId,
@@ -517,20 +517,33 @@ export const startZipImport = async (
     throw new AppError(409, "Project indexing is already in progress", "INDEXING_IN_PROGRESS");
   }
 
-  const discovery = extractZipArchiveFiles(archiveBuffer);
+  let discovery: ReturnType<typeof extractZipArchiveFiles>;
   const jobId = randomUUID();
-  await AnalysisJob.create({
-    jobId,
-    ownerId,
-    projectId,
-    sourceType: "zip",
-    revisionKey: `${projectId}:zip:${Date.now()}`,
-    status: "VERIFYING",
-    currentStage: `Extracted ${discovery.files.length} files from ZIP archive`,
-    progressPercent: 35,
-    stages: defaultJobStages(),
-    startedAt: new Date()
-  });
+  try {
+    discovery = extractZipArchiveFiles(archiveBuffer);
+    await AnalysisJob.create({
+      jobId,
+      ownerId,
+      projectId,
+      sourceType: "zip",
+      revisionKey: `${projectId}:zip:${Date.now()}`,
+      status: "VERIFYING",
+      currentStage: `Extracted ${discovery.files.length} files from ZIP archive`,
+      progressPercent: 35,
+      stages: defaultJobStages(),
+      startedAt: new Date()
+    });
+  } catch (error) {
+    const importError = error instanceof AppError
+      ? error.message
+      : "Failed to process ZIP archive.";
+    const rollbackStatus = project.activeGeneration > 0 ? "ready" : "failed";
+    await Project.updateOne(
+      { _id: projectId, ownerId, indexingStatus: "validating" },
+      { $set: { indexingStatus: rollbackStatus, indexingError: importError } }
+    ).catch(() => undefined);
+    throw error;
+  }
 
   const previous = importControllers.get(projectId);
   previous?.abort();

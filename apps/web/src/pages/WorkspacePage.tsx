@@ -328,7 +328,15 @@ export function WorkspacePage() {
           };
         });
       }
-      if (event.status === "ready" || event.jobStatus === "COMPLETED" || event.jobStatus === "PARTIALLY_COMPLETED") {
+      if (
+        event.status === "ready" ||
+        event.status === "failed" ||
+        event.status === "cancelled" ||
+        event.jobStatus === "COMPLETED" ||
+        event.jobStatus === "PARTIALLY_COMPLETED" ||
+        event.jobStatus === "FAILED" ||
+        event.jobStatus === "CANCELLED"
+      ) {
         const matched = projectsRef.current.find((item) => item.id === event.projectId);
         if (matched) void refreshProjectSummary({ ...matched, indexingStatus: event.status });
       }
@@ -593,7 +601,18 @@ export function WorkspacePage() {
     setDeletingProject(true);
     try {
       await projectApi.remove(projectToDelete.id);
-      setProjects((current) => current.filter((p) => p.id !== projectToDelete.id));
+      const deletedId = projectToDelete.id;
+      setProjects((current) => current.filter((p) => p.id !== deletedId));
+      setSummaries((prev) => {
+        const next = { ...prev };
+        delete next[deletedId];
+        return next;
+      });
+      setCardMessages((prev) => {
+        const next = { ...prev };
+        delete next[deletedId];
+        return next;
+      });
       pushToast({ kind: "success", title: "Project deleted", message: `${projectToDelete.name} and its indexed artifacts were removed.` });
       setProjectToDelete(null);
     } catch (deleteErr) {
@@ -1000,7 +1019,7 @@ export function WorkspacePage() {
                       </div>
 
                       {((project.repositoryUrl && ["failed", "cancelled"].includes(project.indexingStatus)) ||
-                        (job && ["FAILED", "PARTIALLY_COMPLETED"].includes(job.status))) && (
+                        ((project.repositoryUrl || project.indexingStatus === "ready") && job && ["FAILED", "PARTIALLY_COMPLETED"].includes(job.status))) && (
                         <div className="retry-row">
                           <button
                             className="retry-button"

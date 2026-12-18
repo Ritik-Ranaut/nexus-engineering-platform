@@ -121,7 +121,7 @@ export function ProjectChatPage() {
   const submitQuestion = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = question.trim();
-    if (!text || streaming) return;
+    if (text.length < 3 || streaming) return;
     setError(null);
     setQuestion("");
     setStreaming(true);
@@ -176,13 +176,16 @@ export function ProjectChatPage() {
           }));
           void projectConversationApi.list(projectId).then(setConversations);
         },
-        onError: (streamError) => updateAssistant((message) => ({
-          ...message,
-          content: streamError.message,
-          status: "failed",
-          error: true,
-          streaming: false
-        }))
+        onError: (streamError) => {
+          updateAssistant((message) => ({
+            ...message,
+            content: streamError.message,
+            status: "failed",
+            error: true,
+            streaming: false
+          }));
+          void projectConversationApi.list(projectId).then(setConversations);
+        }
       }, controller.signal);
     } catch (chatError) {
       const message = chatError instanceof ApiError
@@ -384,7 +387,7 @@ export function ProjectChatPage() {
                           Stop
                         </button>
                       )}
-                      <button type="submit" disabled={streaming || !question.trim() || loadingMessages}>{streaming ? <span className="button-spinner" /> : "↑"}</button>
+                      <button type="submit" disabled={streaming || question.trim().length < 3 || loadingMessages}>{streaming ? <span className="button-spinner" /> : "↑"}</button>
                     </div>
                   </div>
                 </form>

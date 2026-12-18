@@ -501,6 +501,13 @@ describe("engineering missions", () => {
         ownerSocket.emit("mission:subscribe", String(liveMission._id), (result: { ok: boolean }) => resolve(result.ok))
       );
       expect(liveSubscription).toBe(true);
+      const progressEvents: Array<{ missionId?: string; message: string; agent?: string; progress: number }> = [];
+      const collectProgress = (event: { missionId?: string; message: string; agent?: string; progress: number }) => {
+        if (event.missionId === String(liveMission._id)) {
+          progressEvents.push(event);
+        }
+      };
+      ownerSocket.on("mission:progress", collectProgress);
       const streamedActivity = new Promise<{ message: string; agent?: string }>((resolve) => {
         const handler = (event: { message: string; agent?: string }) => {
           if (event.message !== "Searching indexed code") return;
@@ -510,10 +517,23 @@ describe("engineering missions", () => {
         ownerSocket.on("mission:progress", handler);
       });
       await runMission(String(liveMission._id), owner.user.id);
+      ownerSocket.off("mission:progress", collectProgress);
       await expect(streamedActivity).resolves.toMatchObject({
         message: "Searching indexed code",
         agent: "security"
       });
+      for (let index = 1; index < progressEvents.length; index += 1) {
+        expect(progressEvents[index]!.progress).toBeGreaterThanOrEqual(progressEvents[index - 1]!.progress);
+      }
+      expect(
+        progressEvents
+          .filter((event) =>
+            event.message.includes("ready for review") ||
+            event.message.includes("Reviewer retained") ||
+            event.message.includes("prioritized by severity")
+          )
+          .map((event) => event.progress)
+      ).toEqual([89, 92, 95]);
     } finally {
       ownerSocket.disconnect();
       otherSocket.disconnect();

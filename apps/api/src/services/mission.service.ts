@@ -256,6 +256,15 @@ export const runMission = async (missionId: string, userId: string) => {
         const status = activity.status === "started" ? "running"
           : activity.status === "failed" ? "failed" : "completed";
         const message = activity.summary.slice(0, 300);
+        const stageProgress = activity.agent === "aggregate"
+          ? 89
+          : activity.agent === "reviewer"
+            ? 92
+            : activity.agent === "prioritize"
+              ? 95
+              : activity.agent === "final_report"
+                ? 98
+                : progress;
         await emitProgress({
           missionId,
           userId,
@@ -263,7 +272,7 @@ export const runMission = async (missionId: string, userId: string) => {
           message,
           eventStatus: activity.status === "started" ? "running"
             : activity.status === "failed" ? "failed" : "completed",
-          progress: activity.agent === "reviewer" ? 92 : progress,
+          progress: stageProgress,
           currentStep: activity.summary,
           ...(task ? {
             taskId: task.taskId,

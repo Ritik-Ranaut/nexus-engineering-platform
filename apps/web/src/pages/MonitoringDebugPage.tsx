@@ -48,7 +48,7 @@ export function MonitoringDebugPage({ mode }: { mode: "monitoring" | "debug" }) 
 
   const handleAnalyzeLogs = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!projectId || !logs.trim()) return;
+    if (!projectId || logs.trim().length < 5) return;
     setAnalyzing(true);
     setError(null);
     try {
@@ -103,7 +103,7 @@ export function MonitoringDebugPage({ mode }: { mode: "monitoring" | "debug" }) 
                 aria-label="Runtime logs to analyze"
               />
               <div className="nx-form-row">
-                <button type="submit" className="nx-btn-primary" disabled={analyzing || !logs.trim()}>
+                <button type="submit" className="nx-btn-primary" disabled={analyzing || logs.trim().length < 5}>
                   {analyzing ? "Analyzing logs…" : "Parse & Diagnose Logs →"}
                 </button>
               </div>

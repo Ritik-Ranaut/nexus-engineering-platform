@@ -146,14 +146,8 @@ export function EngineeringReportsPage() {
       const generated = missionId
         ? await engineeringReportApi.generateMission(projectId, missionId)
         : await engineeringReportApi.generate(projectId, reportType);
-      const detailed = await engineeringReportApi.get(projectId, generated.reportId);
       await loadReports(1);
-      setReports((current) => [
-        detailed,
-        ...current.filter((item) => item.reportId !== detailed.reportId)
-      ]);
-      setSelectedId(detailed.reportId);
-      setReport(detailed);
+      setSelectedId(generated.reportId);
     } catch (generateError: unknown) {
       setError(generateError instanceof ApiError
         ? generateError.message

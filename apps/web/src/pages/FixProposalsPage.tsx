@@ -116,6 +116,7 @@ export function FixProposalsPage() {
   ) ?? null, [issues, selectedIssueKey]);
 
   useEffect(() => {
+    setExportedBundle(null);
     if (!selectedProposalId) {
       setProposal(null);
       setVerificationRuns([]);

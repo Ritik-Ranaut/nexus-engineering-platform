@@ -52,7 +52,7 @@ type RawFinding = {
   source: "issue" | "mission";
 };
 
-const validFinding = (value: unknown, source: RawFinding["source"]): value is RawFinding => {
+const validFinding = (value: unknown, _source: RawFinding["source"]): value is RawFinding => {
   if (!value || typeof value !== "object") return false;
   const finding = value as Record<string, unknown>;
   if (

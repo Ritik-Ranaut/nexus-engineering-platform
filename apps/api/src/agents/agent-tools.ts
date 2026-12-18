@@ -4,7 +4,6 @@ import { ProjectFile } from "../models/project-file.model.js";
 import { ProjectMessage } from "../models/project-message.model.js";
 import type { ProjectDocument } from "../services/project.service.js";
 import { retrieveProjectContext } from "../services/vector-retriever.service.js";
-import type { AgentToolName } from "./agent-definitions.js";
 import type { SpecialistAgentId } from "./agent.types.js";
 import { agentDefinitions } from "./agent-definitions.js";
 import { AppError } from "../utils/app-error.js";

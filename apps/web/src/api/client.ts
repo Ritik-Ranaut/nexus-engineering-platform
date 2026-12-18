@@ -883,6 +883,9 @@ export const projectApi = {
     }
     if (!response.ok) {
       const body = await response.json().catch(() => null) as ApiErrorResponse | null;
+      if (response.status === 401) {
+        unauthorizedHandler?.(body?.error?.code);
+      }
       throw new ApiError(
         body?.error?.message ?? "ZIP archive upload failed",
         response.status,
@@ -1501,6 +1504,9 @@ const streamChatRequest = async (
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null) as ApiErrorResponse | null;
+    if (response.status === 401) {
+      unauthorizedHandler?.(body?.error?.code);
+    }
     throw new ApiError(body?.error?.message ?? "The chat request failed", response.status, body?.error?.code);
   }
   if (!response.body) throw new ApiError("The chat stream is unavailable", response.status);

@@ -222,6 +222,39 @@ describe("ZIP import, manifest verification, static analysis, and auto-analysis 
     );
   });
 
+  it("recovers project indexingStatus cleanly when an invalid or corrupted ZIP upload is rejected", async () => {
+    vi.mocked(embedChunks).mockImplementation(async (chunks) =>
+      chunks.map(() => [0.1, 0.2, 0.3])
+    );
+    const owner = request.agent(app);
+    await register(owner, `zip-recover-${crypto.randomUUID()}@example.com`);
+    const created = await owner.post("/api/projects").send({ name: "ZIP Recovery" }).expect(201);
+    const projectId = created.body.data.project.id as string;
+
+    await owner
+      .post(`/api/projects/${projectId}/import/zip`)
+      .set("Content-Type", "application/zip")
+      .send(Buffer.from("corrupted-not-a-zip-archive"))
+      .expect(400);
+
+    const afterFailure = await owner.get(`/api/projects/${projectId}`).expect(200);
+    expect(afterFailure.body.data.project.indexingStatus).toBe("failed");
+
+    const validZip = buildZipBuffer([
+      { name: "src/index.ts", data: "export const recovered = true;\n" }
+    ]);
+    await owner
+      .post(`/api/projects/${projectId}/import/zip`)
+      .set("Content-Type", "application/zip")
+      .send(validZip)
+      .expect(202);
+
+    await vi.waitFor(async () => {
+      const p = await owner.get(`/api/projects/${projectId}`).expect(200);
+      expect(p.body.data.project.indexingStatus).toBe("ready");
+    });
+  });
+
   it("runs deterministic static checks across security, code quality, testing, and documentation", () => {
     const files = [
       { path: "package.json", content: '{"name":"app"}' },

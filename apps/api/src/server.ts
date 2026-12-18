@@ -11,6 +11,7 @@ const start = async () => {
   await markInterruptedMissionsFailed();
   const app = createApp();
   const server = createServer(app);
+  server.requestTimeout = Math.max(300_000, env.AGENT_ANALYSIS_TIMEOUT_MS + 30_000);
   attachMissionSocket(server);
   server.listen(env.PORT, () => {
     // A duplicate watcher must not recover projects owned by the active listener.

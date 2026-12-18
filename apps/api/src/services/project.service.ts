@@ -27,6 +27,7 @@ import {
 import { chunkSourceFile } from "./code-chunker.service.js";
 import { embedChunks } from "./embedding.service.js";
 import { analyzeProjectFiles } from "./project-architecture.service.js";
+import { cleanupProjectWorktrees } from "./snapshot-sandbox.service.js";
 import { runStaticAnalysis } from "./static-analyzer.service.js";
 import { persistEngineeringAnalysisResult } from "./engineering-analysis.service.js";
 import {
@@ -608,6 +609,7 @@ export const deleteProject = async (projectId: string, ownerId: string) => {
     VerificationRun.deleteMany({ userId: ownerId, projectId: project._id })
   ]);
   await Project.deleteOne({ _id: project._id, ownerId });
+  await cleanupProjectWorktrees(String(project._id));
   return {
     deletedProjectId: String(project._id),
     cancelledMissionIds: activeMissions.map((m) => String(m._id))

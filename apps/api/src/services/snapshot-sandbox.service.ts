@@ -22,6 +22,11 @@ const sanitizeIdSegment = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "_
 export const getIsolatedWorktreePath = (projectId: string, proposalId: string) =>
   path.join(sandboxRootDir, sanitizeIdSegment(projectId), sanitizeIdSegment(proposalId));
 
+export const cleanupProjectWorktrees = async (projectId: string) => {
+  const projectWorktreeDir = path.join(sandboxRootDir, sanitizeIdSegment(projectId));
+  await fsp.rm(projectWorktreeDir, { recursive: true, force: true }).catch(() => undefined);
+};
+
 const resolveInsideDir = (rootDir: string, relativePath: string): string => {
   const cleaned = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!cleaned || cleaned.includes("\0") || cleaned.split("/").includes("..")) {

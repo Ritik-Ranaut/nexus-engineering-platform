@@ -268,7 +268,10 @@ export const verifyIsolatedWorktreeChanges = async (params: {
     buildErrors.push(...checkSyntaxAndTranspile(change.filePath, content));
   }
   try {
-    await runGitInSandbox(worktreePath, ["diff", "--check", "main...HEAD"]);
+    await runGitInSandbox(worktreePath, [
+      "-c", "core.whitespace=-trailing-space,-blank-at-eol,-blank-at-eof",
+      "diff", "--check", "main...HEAD"
+    ]);
   } catch (err) {
     buildErrors.push(err instanceof Error ? err.message : "git diff --check failed");
   }

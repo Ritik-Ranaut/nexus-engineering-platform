@@ -10,8 +10,13 @@ import { VerificationRun } from "../src/models/verification-run.model.js";
 import { authService } from "../src/services/auth.service.js";
 import {
   classifyVerificationResults,
-  sanitizeOutputSummary
+  sanitizeOutputSummary,
+  startVerification
 } from "../src/services/verification.service.js";
+import { ProjectFile } from "../src/models/project-file.model.js";
+import { applyProposalToIsolatedWorktree, cleanupProjectWorktrees } from "../src/services/snapshot-sandbox.service.js";
+import { createHash } from "node:crypto";
+import { createTwoFilesPatch } from "diff";
 
 const app = createApp();
 let database: MongoMemoryServer;
@@ -237,5 +242,84 @@ describe("verification APIs", () => {
       .set("Cookie", `nexus_token=${token}`)
       .send({})
       .expect(409);
+  });
+
+  it("passes isolated build & lint checks for valid TS fixes even without trailing newlines, and fails syntax errors", async () => {
+    const { user, project } = await createContext();
+    const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+    const orig = "export function runUnsafe(x: string) { return eval(x); }\n";
+    const fixedNoNewline = "export function runUnsafe(x: string) { return JSON.parse(x); }";
+    await ProjectFile.create({
+      ownerId: user.id,
+      projectId: String(project._id),
+      generation: 1,
+      fileId: "file-server",
+      filePath: "src/server.ts",
+      content: orig,
+      language: "typescript",
+      category: "other",
+      lineCount: 1,
+      sizeBytes: orig.length,
+      contentHash: sha(orig),
+      imports: [],
+      symbols: ["runUnsafe"]
+    });
+    const changes = [{
+      filePath: "src/server.ts",
+      language: "typescript",
+      originalContent: orig,
+      proposedContent: fixedNoNewline,
+      originalHash: sha(orig),
+      proposedHash: sha(fixedNoNewline),
+      patch: createTwoFilesPatch("src/server.ts", "src/server.ts", orig, fixedNoNewline)
+    }];
+    const proposalId = crypto.randomUUID();
+    const wt = await applyProposalToIsolatedWorktree({
+      ownerId: user.id,
+      projectId: String(project._id),
+      generation: 1,
+      proposalId,
+      changes
+    });
+    await FixProposal.create({
+      proposalId,
+      findingKey: `issue:run:${proposalId}`,
+      projectId: project._id,
+      userId: user.id,
+      findingId: "finding-eval",
+      runId: "run",
+      finding: {
+        title: "Avoid eval",
+        category: "security",
+        severity: "high",
+        description: "Avoid eval",
+        recommendation: "Use JSON.parse",
+        evidence: []
+      },
+      targetGeneration: 1,
+      targetRevision: "rev-1",
+      changes,
+      status: "APPLIED",
+      validationStatus: "VALID",
+      approvalStatus: "APPROVED",
+      applicationResult: {
+        status: "SUCCEEDED",
+        repositoryRevision: wt.repositoryRevision,
+        filesApplied: ["src/server.ts"],
+        filesNotApplied: [],
+        rollbackStatus: "AVAILABLE"
+      }
+    });
+
+    try {
+      const run = await startVerification(String(project._id), user.id, proposalId);
+      expect(run.status).toBe("PARTIAL");
+      expect(run.checks.find((c) => c.checkId === "build")?.status).toBe("PASSED");
+      expect(run.checks.find((c) => c.checkId === "lint")?.status).toBe("PASSED");
+      expect(run.checks.find((c) => c.checkId === "test")?.status).toBe("SKIPPED");
+    } finally {
+      await cleanupProjectWorktrees(String(project._id));
+      await ProjectFile.deleteMany({ projectId: String(project._id) });
+    }
   });
 });

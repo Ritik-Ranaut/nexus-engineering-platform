@@ -307,7 +307,7 @@ describe("verification APIs", () => {
         repositoryRevision: wt.repositoryRevision,
         filesApplied: ["src/server.ts"],
         filesNotApplied: [],
-        rollbackStatus: "AVAILABLE"
+        rollbackStatus: "NOT_REQUESTED"
       }
     });
 
@@ -317,6 +317,58 @@ describe("verification APIs", () => {
       expect(run.checks.find((c) => c.checkId === "build")?.status).toBe("PASSED");
       expect(run.checks.find((c) => c.checkId === "lint")?.status).toBe("PASSED");
       expect(run.checks.find((c) => c.checkId === "test")?.status).toBe("SKIPPED");
+
+      // Now verify an actual TypeScript syntax error fails the build check
+      const badProposalId = crypto.randomUUID();
+      const brokenTs = "export function broken( { return ;";
+      const brokenChanges = [{
+        filePath: "src/server.ts",
+        language: "typescript",
+        originalContent: orig,
+        proposedContent: brokenTs,
+        originalHash: sha(orig),
+        proposedHash: sha(brokenTs),
+        patch: createTwoFilesPatch("src/server.ts", "src/server.ts", orig, brokenTs)
+      }];
+      const brokenWt = await applyProposalToIsolatedWorktree({
+        ownerId: user.id,
+        projectId: String(project._id),
+        generation: 1,
+        proposalId: badProposalId,
+        changes: brokenChanges
+      });
+      await FixProposal.create({
+        proposalId: badProposalId,
+        findingKey: `issue:run:${badProposalId}`,
+        projectId: project._id,
+        userId: user.id,
+        findingId: "finding-broken",
+        runId: "run",
+        finding: {
+          title: "Broken syntax",
+          category: "code_quality",
+          severity: "low",
+          description: "Broken syntax",
+          recommendation: "Fix syntax",
+          evidence: []
+        },
+        targetGeneration: 1,
+        targetRevision: "rev-1",
+        changes: brokenChanges,
+        status: "APPLIED",
+        validationStatus: "VALID",
+        approvalStatus: "APPROVED",
+        applicationResult: {
+          status: "SUCCEEDED",
+          repositoryRevision: brokenWt.repositoryRevision,
+          filesApplied: ["src/server.ts"],
+          filesNotApplied: [],
+          rollbackStatus: "NOT_REQUESTED"
+        }
+      });
+      const failedRun = await startVerification(String(project._id), user.id, badProposalId);
+      expect(failedRun.status).toBe("FAILED");
+      expect(failedRun.checks.find((c) => c.checkId === "build")?.status).toBe("FAILED");
     } finally {
       await cleanupProjectWorktrees(String(project._id));
       await ProjectFile.deleteMany({ projectId: String(project._id) });

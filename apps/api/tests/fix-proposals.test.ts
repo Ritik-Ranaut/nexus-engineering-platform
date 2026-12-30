@@ -554,4 +554,99 @@ describe("fix proposal APIs", () => {
     expect(list.body.data.proposals[0].changes[0]).not.toHaveProperty("originalContent");
     expect(list.body.data.total).toBe(1);
   });
+
+  it("supports targeted excerpt edits for large files and async background generation (?async=true)", async () => {
+    const { user, token, project } = await createOwnerProject();
+    const bigLines = [
+      ...Array.from({ length: 400 }, (_, i) => `const filler_${i} = ${i};`),
+      "function risky() { try { return 1; } catch(e) {} }",
+      ...Array.from({ length: 100 }, (_, i) => `const tail_${i} = ${i};`)
+    ];
+    const bigContent = `${bigLines.join("\n")}\n`;
+    await ProjectFile.create({
+      ownerId: user.id,
+      projectId: String(project._id),
+      generation: 1,
+      fileId: "file-large",
+      filePath: "src/large.ts",
+      content: bigContent,
+      language: "typescript",
+      category: "service",
+      lineCount: bigLines.length,
+      sizeBytes: Buffer.byteLength(bigContent),
+      contentHash: createHash("sha256").update(bigContent).digest("hex"),
+      imports: [],
+      symbols: ["risky"]
+    });
+    await EngineeringIssue.create({
+      issueId: "finding-large-1",
+      runId: "analysis-validation-1",
+      ownerId: user.id,
+      projectId: project._id,
+      agent: "code_quality",
+      category: "code_quality",
+      severity: "medium",
+      title: "Empty catch block silently swallows errors",
+      description: "Empty catch block discards runtime failures.",
+      reasoningSummary: "Matched empty catch block.",
+      affectedFiles: ["src/large.ts"],
+      evidence: [{
+        filePath: "src/large.ts",
+        startLine: 401,
+        endLine: 401,
+        quote: "catch(e) {}",
+        explanation: "Empty catch block"
+      }],
+      recommendation: "Log or handle the error.",
+      confidence: 0.9,
+      status: "open"
+    });
+
+    vi.mocked(generateText).mockImplementation(async (prompt: string) => {
+      expect(prompt).toContain("targeted_edits_required");
+      expect(prompt.length).toBeLessThan(20_000);
+      return JSON.stringify({
+        rootCause: "The catch block silently ignores thrown errors in src/large.ts.",
+        explanation: "Logs the error inside the catch handler and returns a safe fallback.",
+        sideEffects: ["Writes error logs when an exception occurs."],
+        assumptions: ["Callers handle undefined on failure."],
+        changes: [{
+          filePath: "src/large.ts",
+          edits: [{
+            startLine: 401,
+            endLine: 401,
+            originalSnippet: "catch(e) {}",
+            replacement: "catch(e) { console.error(e); }"
+          }]
+        }]
+      });
+    });
+
+    const accepted = await request(app)
+      .post(`/api/projects/${project.id}/fix-proposals?async=true`)
+      .set("Cookie", `nexus_token=${token}`)
+      .send({ findingId: "finding-large-1", runId: "analysis-validation-1" })
+      .expect(202);
+
+    const proposalId = accepted.body.data.proposal.proposalId as string;
+    expect(["GENERATING", "AWAITING_APPROVAL"]).toContain(accepted.body.data.proposal.status);
+
+    let completed;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const res = await request(app)
+        .get(`/api/projects/${project.id}/fix-proposals/${proposalId}`)
+        .set("Cookie", `nexus_token=${token}`)
+        .expect(200);
+      if (res.body.data.proposal.status !== "GENERATING") {
+        completed = res.body.data.proposal;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    expect(completed?.status).toBe("AWAITING_APPROVAL");
+    expect(completed?.changes[0]?.proposedContent).toContain("catch(e) { console.error(e); }");
+    expect(completed?.changes[0]?.patch).toContain("-function risky() { try { return 1; } catch(e) {} }");
+    expect(completed?.changes[0]?.patch).toContain("+function risky() { try { return 1; } catch(e) { console.error(e); } }");
+  });
 });

@@ -212,4 +212,37 @@ describe("authentication API", () => {
     const restored = await request(app).get("/api/auth/me").set("Cookie", cookie).expect(200);
     expect(restored.body.data.user.email).toBe("session-db@example.com");
   });
+
+  it("reports passive session status without 401 console errors while keeping /me strictly protected", async () => {
+    const anonSession = await request(app).get("/api/auth/session").expect(200);
+    expect(anonSession.body.data).toEqual({ authenticated: false, user: null });
+
+    const reg = await request(app).post("/api/auth/register").send({
+      name: "Session Check User",
+      email: "session-check@example.com",
+      password: "correct-horse-battery"
+    }).expect(201);
+    const cookie = reg.headers["set-cookie"][0].split(";")[0];
+
+    const activeSession = await request(app).get("/api/auth/session").set("Cookie", cookie).expect(200);
+    expect(activeSession.body.data.authenticated).toBe(true);
+    expect(activeSession.body.data.user.email).toBe("session-check@example.com");
+
+    const expiredToken = jwt.sign({ ver: 0 }, env.JWT_SECRET, {
+      subject: reg.body.data.user.id,
+      expiresIn: -1,
+      issuer: "nexus-api",
+      audience: "nexus-web"
+    });
+    const expiredSession = await request(app)
+      .get("/api/auth/session")
+      .set("Cookie", `nexus_token=${expiredToken}`)
+      .expect(200);
+    expect(expiredSession.body.data).toEqual({
+      authenticated: false,
+      user: null,
+      code: "TOKEN_EXPIRED"
+    });
+    expect(expiredSession.headers["set-cookie"][0]).toContain("nexus_token=;");
+  });
 });

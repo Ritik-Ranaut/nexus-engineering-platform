@@ -799,6 +799,12 @@ export const authApi = {
     });
     return result.data.user;
   },
+  async session(): Promise<{ authenticated: boolean; user: User | null; code?: string }> {
+    const result = await request<ApiResponse<{ authenticated: boolean; user: User | null; code?: string }>>(
+      "/api/auth/session"
+    );
+    return result.data;
+  },
   async me(): Promise<User> {
     const result = await request<ApiResponse<{ user: User }>>("/api/auth/me");
     return result.data.user;
@@ -1198,7 +1204,7 @@ export const fixProposalApi = {
   },
   async generate(projectId: string, input: { findingId: string; runId: string; missionId?: string }): Promise<FixProposal> {
     const result = await request<ApiResponse<{ proposal: FixProposal }>>(
-      `/api/projects/${encodeURIComponent(projectId)}/fix-proposals`,
+      `/api/projects/${encodeURIComponent(projectId)}/fix-proposals?async=true`,
       { method: "POST", body: JSON.stringify(input) }
     );
     return result.data.proposal;

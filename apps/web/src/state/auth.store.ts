@@ -47,13 +47,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     inFlightInitialize = (async () => {
       try {
-        const user = await authApi.me();
+        const session = await authApi.session();
+        if (session.authenticated && session.user) {
+          set({
+            status: "AUTHENTICATED",
+            user: session.user,
+            initialized: true,
+            error: null,
+            sessionMessage: null
+          });
+          return;
+        }
+        const isExpiredOrInvalid = session.code ? expiredSessionCodes.has(session.code) : false;
         set({
-          status: "AUTHENTICATED",
-          user,
+          status: "UNAUTHENTICATED",
+          user: null,
           initialized: true,
           error: null,
-          sessionMessage: null
+          sessionMessage: isExpiredOrInvalid
+            ? "Your session expired or is no longer valid. Please sign in again."
+            : null
         });
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {

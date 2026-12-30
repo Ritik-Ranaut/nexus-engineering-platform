@@ -20,13 +20,17 @@ import {
 
 export const generate: RequestHandler = asyncHandler(async (request, response) => {
   const input = generateFixProposalSchema.parse(request.body);
+  const asyncMode = request.query.async === "true";
   const controller = new AbortController();
-  request.once("aborted", () => controller.abort());
+  if (!asyncMode) {
+    request.once("aborted", () => controller.abort());
+  }
   const proposal = await generateFixProposal(
     request.params.projectId,
     request.user!.id,
     input,
-    controller.signal
+    controller.signal,
+    { async: asyncMode }
   );
   response.status(proposal.status === "GENERATING" ? 202 : 201).json({
     data: { proposal }

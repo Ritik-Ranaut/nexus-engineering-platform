@@ -3,12 +3,16 @@ import { createServer } from "node:http";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { attachMissionSocket } from "./realtime/mission-socket.js";
+import { markInterruptedFixProposalsFailed } from "./services/fix-proposal.service.js";
 import { markInterruptedMissionsFailed } from "./services/mission.service.js";
 import { recoverInterruptedProjectIndexing } from "./services/project.service.js";
 
 const start = async () => {
   await mongoose.connect(env.MONGODB_URI);
-  await markInterruptedMissionsFailed();
+  await Promise.all([
+    markInterruptedMissionsFailed(),
+    markInterruptedFixProposalsFailed()
+  ]);
   const app = createApp();
   const server = createServer(app);
   server.requestTimeout = Math.max(300_000, env.AGENT_ANALYSIS_TIMEOUT_MS + 30_000);

@@ -172,7 +172,12 @@ export function FixProposalsPage() {
     const timer = window.setInterval(() => {
       void fixProposalApi.get(projectId, proposal.proposalId).then((updated) => {
         setProposal(updated);
-        if (updated.status !== "GENERATING") void loadProposalList();
+        if (updated.status !== "GENERATING") {
+          setNotice(updated.status === "AWAITING_APPROVAL"
+            ? "Proposal generated. Review the diff before deciding."
+            : null);
+          void loadProposalList();
+        }
       }).catch((pollError: unknown) => {
         setError(pollError instanceof Error ? pollError.message : "Could not refresh proposal status");
       });
@@ -195,7 +200,7 @@ export function FixProposalsPage() {
       setSelectedProposalId(generated.proposalId);
       await loadProposalList();
       setNotice(generated.status === "GENERATING"
-        ? "A proposal for this finding is already being generated."
+        ? "Generating fix proposal from indexed source. This page will update automatically."
         : generated.status === "AWAITING_APPROVAL"
           ? "Proposal generated. Review the diff before deciding."
           : generated.validationMessage ?? "The fix proposal could not be generated.");
